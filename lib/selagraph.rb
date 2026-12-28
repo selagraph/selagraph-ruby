@@ -22,21 +22,36 @@ module Selagraph
     # {"ok" => true} when the document reads, or {"ok" => false,
     # "diagnostics" => [...]} with the stable codes of R3.
     def parse(source)
-      handle_fn = function("selagraph_parse", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP)
-      free_fn = function("selagraph_string_free", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP)
+      to_result(function("selagraph_parse", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(source)))
+    end
 
-      buffer = Fiddle::Pointer.malloc(source.bytesize + 1)
-      buffer[0, source.bytesize] = source
-      buffer[source.bytesize] = 0
-      raw = handle_fn.call(buffer)
-      raise "the engine refused the source" if raw.nil? || raw == 0
+    # Parse a document and return its model graph as JSON:
+    # {"ok" => true, "graph" => {...}} or the diagnostics of R3.
+    def parse_json(source)
+      to_result(function("selagraph_parse_json", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(source)))
+    end
 
-      raw = Fiddle::Pointer.new(raw) if raw.is_a?(Integer)
-      begin
-        JSON.parse(raw.to_s)
-      ensure
-        free_fn.call(raw)
-      end
+    # Read a document and evaluate its assertions:
+    # {"ok" => true, "diagnostics" => []} or {"ok" => false, "diagnostics" => [...]}.
+    def check(source)
+      to_result(function("selagraph_check", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(source)))
+    end
+
+    # Evaluate a document and return its evaluated graph as JSON.
+    def evaluate(source, options = nil)
+      options_buffer = options.nil? ? 0 : c_string(JSON.generate(options))
+      to_result(
+        function("selagraph_evaluate", [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP)
+          .call(c_string(source), options_buffer)
+      )
+    end
+
+    # Project a document to a target ("json" today).
+    def project(source, target)
+      to_result(
+        function("selagraph_project", [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP)
+          .call(c_string(source), c_string(target))
+      )
     end
 
     # The path of the engine library: SELAGRAPH_LIB, or the usual names beside
@@ -58,6 +73,24 @@ module Selagraph
     end
 
     private
+
+    def c_string(text)
+      buffer = Fiddle::Pointer.malloc(text.bytesize + 1)
+      buffer[0, text.bytesize] = text
+      buffer[text.bytesize] = 0
+      buffer
+    end
+
+    def to_result(raw)
+      raise "the engine refused the source" if raw.nil? || raw == 0
+
+      raw = Fiddle::Pointer.new(raw) if raw.is_a?(Integer)
+      begin
+        JSON.parse(raw.to_s)
+      ensure
+        function("selagraph_string_free", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(raw)
+      end
+    end
 
     def handle
       @handle ||= Fiddle::Handle.new(library_path)
