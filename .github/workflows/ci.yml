@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: selagraph/selagraph-rs
+          path: .selagraph-rs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the C ABI
+        run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - run: gem install minitest
+      - name: Run the tests
+        run: ruby -Ilib test/test_selagraph.rb
+        env:
+          SELAGRAPH_LIB: ${{ github.workspace }}/.selagraph-rs/target/release/libselagraph.so
