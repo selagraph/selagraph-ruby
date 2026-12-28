@@ -16,4 +16,27 @@ class SelagraphRuntimeTest < Minitest::Test
     refute result["ok"]
     assert_equal "SG-Lex-002", result["diagnostics"].first["code"]
   end
+
+  def test_parse_json_returns_the_graph
+    result = Selagraph.parse_json("~~ Scope\ntype: iso-standard.section.scope\n")
+    assert result["ok"]
+    assert_equal "iso-standard.section.scope", result["graph"]["content"][0]["type"]
+  end
+
+  def test_check_accepts_a_well_formed_document
+    result = Selagraph.check("~~ Scope\ntype: iso-standard.section.scope\n")
+    assert_equal({"ok" => true, "diagnostics" => []}, result)
+  end
+
+  def test_evaluate_returns_the_evaluated_graph
+    result = Selagraph.evaluate("~~ Scope\ntype: iso-standard.section.scope\n\nThere are { count(sections) } sections.\n")
+    assert result["ok"]
+    assert_includes result["graph"].to_s, "There are 1 sections."
+  end
+
+  def test_project_returns_the_json_output
+    result = Selagraph.project("~~ Scope\ntype: iso-standard.section.scope\n", "json")
+    assert result["ok"]
+    assert_includes result["output"], "iso-standard.section.scope"
+  end
 end
