@@ -16,8 +16,9 @@ Selagraph.version                       # the engine version
 Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...]}
 ```
 
-The engine library is loaded from `SELAGRAPH_LIB` when set, otherwise from the
-usual names beside the gem or in `target/release`.
+The engine library is loaded from the platform library bundled in the gem
+(`lib/selagraph/libselagraph.*`) when present, then from `SELAGRAPH_LIB` when
+set, then from the usual names beside the gem or in `target/release`.
 
 ## Development
 
@@ -33,5 +34,7 @@ The specification is the Core and Extension series at
 
 ## Status
 
-Version and parse are bound; the language verbs (`check`, `fmt`, `evaluate`,
-`materialize`, `render`, `test`) follow the engine (selagraph/selagraph#15).
+The C ABI verbs are bound (`version`, `parse`, `parse_json`, `check`,
+`evaluate`, `project`, `fmt`, `test`). The release workflow builds the engine
+cdylib and bundles it in a platform gem (`x86_64-linux`); the source gem
+carries the loader only.

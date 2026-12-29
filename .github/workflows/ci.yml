@@ -19,6 +19,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the C ABI
         run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
+      - name: Bundle the engine library in the gem
+        run: cp .selagraph-rs/target/release/libselagraph.so lib/selagraph/libselagraph.so
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
@@ -26,5 +28,4 @@ jobs:
       - name: Run the tests
         run: ruby -Ilib test/test_selagraph.rb
         env:
-          SELAGRAPH_LIB: ${{ github.workspace }}/.selagraph-rs/target/release/libselagraph.so
           SELAGRAPH_SUITE: ${{ github.workspace }}/.selagraph-rs/testsuite

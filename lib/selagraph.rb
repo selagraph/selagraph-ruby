@@ -67,9 +67,16 @@ module Selagraph
       to_result(function("selagraph_test", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(suite_dir)))
     end
 
-    # The path of the engine library: SELAGRAPH_LIB, or the usual names beside
-    # the gem or in target/release.
+    # The path of the engine library: the platform library bundled in the gem
+    # (lib/selagraph/libselagraph.*) when present, then SELAGRAPH_LIB, then the
+    # usual names beside the gem or in target/release.
     def library_path
+      bundled = File.expand_path("selagraph", __dir__)
+      LIBRARY_NAMES.each do |name|
+        path = File.join(bundled, name)
+        return path if File.exist?(path)
+      end
+
       configured = ENV["SELAGRAPH_LIB"]
       return configured unless configured.nil? || configured.empty?
 
