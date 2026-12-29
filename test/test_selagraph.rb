@@ -39,4 +39,21 @@ class SelagraphRuntimeTest < Minitest::Test
     assert result["ok"]
     assert_includes result["output"], "iso-standard.section.scope"
   end
+
+  def test_fmt_returns_the_canonical_text
+    result = Selagraph.fmt("~~ Scope\ntype: iso-standard.section.scope\n")
+    assert result["ok"]
+    assert_kind_of String, result["text"]
+    refute_empty result["text"]
+  end
+
+  def test_the_conformance_suite_passes
+    suite_dir = ENV["SELAGRAPH_SUITE"]
+    skip "SELAGRAPH_SUITE unset" if suite_dir.nil? || suite_dir.empty?
+
+    result = Selagraph.test(suite_dir)
+    assert result["ok"]
+    assert_equal 0, result["failed"]
+    assert_operator result["passed"], :>, 0
+  end
 end
