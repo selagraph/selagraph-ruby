@@ -43,7 +43,7 @@ jobs:
         run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
       - name: Build the platform gem with the engine library bundled
         run: |
-          mkdir -p pkg
+          mkdir -p pkg lib/selagraph
           cp .selagraph-rs/target/release/libselagraph.so lib/selagraph/libselagraph.so
           SELAGRAPH_GEM_PLATFORM=x86_64-linux gem build selagraph.gemspec --output pkg/selagraph-x86_64-linux.gem
           rm lib/selagraph/libselagraph.so
