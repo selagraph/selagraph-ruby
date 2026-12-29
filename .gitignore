@@ -1,5 +1,11 @@
 *.gem
 /pkg/
-lib/selagraph/libselagraph.dylib
-lib/selagraph/libselagraph.so
-lib/selagraph/libselagraph.dll
+lib/selagraph_native.bundle
+lib/selagraph_native.so
+lib/selagraph_native.dll
+/ext/selagraph_native/target/
+/ext/selagraph_native/.rb-sys/
+/ext/selagraph_native/Makefile
+/ext/selagraph_native/mkmf.log
+/tmp/
+/Gemfile.lock

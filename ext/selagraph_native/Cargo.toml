@@ -1,0 +1,19 @@
+[package]
+name = "selagraph_native"
+version = "0.0.8"
+edition = "2021"
+rust-version = "1.86"
+publish = false
+description = "The Ruby bindings for the Selagraph engine (the selagraph crate), through magnus"
+license = "MIT"
+repository = "https://github.com/selagraph/selagraph-ruby"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+magnus = "0.9.5"
+selagraph = "0.0.8"
+serde_json = "1"
+
+[workspace]
