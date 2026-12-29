@@ -6,6 +6,11 @@ class SelagraphRuntimeTest < Minitest::Test
     assert_match(/\A\d+\.\d+\.\d+\z/, Selagraph.version)
   end
 
+  def test_the_version_is_the_gem_version
+    gemspec = Gem::Specification.load(File.expand_path("../selagraph.gemspec", __dir__))
+    assert_equal gemspec.version.to_s, Selagraph.version
+  end
+
   def test_a_valid_document_reads
     result = Selagraph.parse("~~ Scope\ntype: iso-standard.section.scope\n")
     assert result["ok"]
@@ -55,5 +60,28 @@ class SelagraphRuntimeTest < Minitest::Test
     assert result["ok"]
     assert_equal 0, result["failed"]
     assert_operator result["passed"], :>, 0
+  end
+
+  def test_test_files_runs_a_suite_given_in_memory
+    files = {
+      "cases/core-1/probe.yaml" => <<~YAML,
+        cases:
+          - id: core-1/probe/001
+            clause: core-1#heading
+            kind: read
+            input: |
+              ~~ Scope
+              type: iso-standard.section.scope
+            expect:
+              node: iso-standard.section.scope
+              title: Scope
+      YAML
+    }
+
+    result = Selagraph.test_files(files)
+    assert result["ok"]
+    assert_equal 1, result["passed"]
+    assert_equal 0, result["failed"]
+    assert_equal [], result["failures"]
   end
 end
