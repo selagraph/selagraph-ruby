@@ -1,2 +1,5 @@
 *.gem
 /pkg/
+lib/selagraph/libselagraph.dylib
+lib/selagraph/libselagraph.so
+lib/selagraph/libselagraph.dll

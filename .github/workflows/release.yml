@@ -23,8 +23,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read the engine release tag from the gemspec
+        id: engine
+        run: |
+          version=$(sed -n 's/.*spec\.version = "\([^"]*\)".*/\1/p' selagraph.gemspec)
+          echo "tag=selagraph-v$version" >> "$GITHUB_OUTPUT"
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
           bundler-cache: true
+      - name: Check out the engine at its release tag
+        uses: actions/checkout@v4
+        with:
+          repository: selagraph/selagraph-rs
+          path: .selagraph-rs
+          ref: ${{ steps.engine.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the C ABI
+        run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
+      - name: Build the platform gem with the engine library bundled
+        run: |
+          mkdir -p pkg
+          cp .selagraph-rs/target/release/libselagraph.so lib/selagraph/libselagraph.so
+          SELAGRAPH_GEM_PLATFORM=x86_64-linux gem build selagraph.gemspec --output pkg/selagraph-x86_64-linux.gem
+          rm lib/selagraph/libselagraph.so
       - uses: rubygems/release-gem@v1
+      - name: Push the platform gem
+        run: gem push pkg/selagraph-x86_64-linux.gem
