@@ -3,12 +3,25 @@
 # Configure the trusted publisher on RubyGems.org for the selagraph gem:
 #   GitHub repository: selagraph/selagraph-ruby, workflow: release.yml,
 #   environment: rubygems
+#
+# Two jobs:
+#   publish   builds and pushes the source gem and creates the vX.Y.Z tag
+#             (rubygems/release-gem);
+#   platform  builds the x86_64-linux gem with the engine library bundled at
+#             the engine release tag selagraph-vX.Y.Z and pushes it.
+# The platform gem is built into dist/, not pkg/: release-gem awaits every
+# gem under pkg/.
 name: Release
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      platform_only:
+        description: "Build and push only the platform gem (the source gem is already released)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,6 +30,21 @@ permissions:
 jobs:
   publish:
     name: Publish to RubyGems
+    if: ${{ !inputs.platform_only }}
+    runs-on: ubuntu-latest
+    environment: rubygems
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - uses: rubygems/release-gem@v1
+
+  platform:
+    name: Publish the platform gem
     runs-on: ubuntu-latest
     environment: rubygems
     steps:
@@ -41,12 +69,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the C ABI
         run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
+      - name: Configure trusted publishing credentials
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
       - name: Build the platform gem with the engine library bundled
         run: |
-          mkdir -p pkg lib/selagraph
+          mkdir -p dist lib/selagraph
           cp .selagraph-rs/target/release/libselagraph.so lib/selagraph/libselagraph.so
-          SELAGRAPH_GEM_PLATFORM=x86_64-linux gem build selagraph.gemspec --output pkg/selagraph-x86_64-linux.gem
+          SELAGRAPH_GEM_PLATFORM=x86_64-linux gem build selagraph.gemspec --output dist/selagraph-x86_64-linux.gem
           rm lib/selagraph/libselagraph.so
-      - uses: rubygems/release-gem@v1
       - name: Push the platform gem
-        run: gem push pkg/selagraph-x86_64-linux.gem
+        run: gem push dist/selagraph-x86_64-linux.gem
