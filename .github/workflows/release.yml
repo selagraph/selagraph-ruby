@@ -1,8 +1,8 @@
 # Publish selagraph to RubyGems with Trusted Publishing (GitHub Actions OIDC).
 #
 # Configure the trusted publisher on RubyGems.org for the selagraph gem:
-#   GitHub repository: selagraph/selagraph-ruby, workflow: release.yml,
-#   environment: rubygems
+#   GitHub repository: selagraph/selagraph-ruby, workflow: release.yml
+#   (no environment name).
 name: Release
 
 on:
@@ -18,7 +18,6 @@ jobs:
   publish:
     name: Publish to RubyGems
     runs-on: ubuntu-latest
-    environment: rubygems
     steps:
       - uses: actions/checkout@v4
         with:
