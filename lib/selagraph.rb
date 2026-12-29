@@ -54,6 +54,19 @@ module Selagraph
       )
     end
 
+    # Format a document in its canonical form (Core II, Normalizations):
+    # {"ok" => true, "text" => "..."} or {"ok" => false, "diagnostics" => [...]}.
+    def fmt(source)
+      to_result(function("selagraph_fmt", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(source)))
+    end
+
+    # Run the conformance suite in a directory (R8):
+    # {"ok" => true, "passed" => N, "failed" => M, "failures" => [...]} or
+    # {"ok" => false, "error" => "..."}.
+    def test(suite_dir)
+      to_result(function("selagraph_test", [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call(c_string(suite_dir)))
+    end
+
     # The path of the engine library: SELAGRAPH_LIB, or the usual names beside
     # the gem or in target/release.
     def library_path

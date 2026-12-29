@@ -15,6 +15,7 @@ jobs:
         with:
           repository: selagraph/selagraph-rs
           path: .selagraph-rs
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the C ABI
         run: cargo build -p selagraph-ffi --release --manifest-path .selagraph-rs/Cargo.toml
@@ -26,3 +27,4 @@ jobs:
         run: ruby -Ilib test/test_selagraph.rb
         env:
           SELAGRAPH_LIB: ${{ github.workspace }}/.selagraph-rs/target/release/libselagraph.so
+          SELAGRAPH_SUITE: ${{ github.workspace }}/.selagraph-rs/testsuite
