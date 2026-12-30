@@ -4,11 +4,10 @@ require_relative "../lib/selagraph"
 class SelagraphRuntimeTest < Minitest::Test
   def test_the_version_is_the_engine_version
     assert_match(/\A\d+\.\d+\.\d+\z/, Selagraph.version)
-  end
-
-  def test_the_version_is_the_gem_version
-    gemspec = Gem::Specification.load(File.expand_path("../selagraph.gemspec", __dir__))
-    assert_equal gemspec.version.to_s, Selagraph.version
+    cargo = File.read(File.expand_path("../ext/selagraph_native/Cargo.toml", __dir__))
+    declared = cargo[/^selagraph\s*=\s*"([^"]+)"/, 1]
+    refute_nil declared, "the extension declares its selagraph dependency"
+    assert_equal declared, Selagraph.version
   end
 
   def test_a_valid_document_reads
