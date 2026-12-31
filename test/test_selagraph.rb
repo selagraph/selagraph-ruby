@@ -68,9 +68,229 @@ class SelagraphRuntimeTest < Minitest::Test
     assert_includes result["graph"].to_s, "There are 1 sections."
   end
 
-  def test_evaluate_accepts_and_ignores_options
-    source = "~~ Scope\ntype: iso-standard.section.scope\n\nThere are { count(sections) } sections.\n"
-    assert_equal Selagraph.evaluate(source), Selagraph.evaluate(source, {"budget" => 1})
+  def test_evaluate_applies_inputs_and_limits
+    source = "~~ Scope\ntype: iso-standard.section.scope\n\nvalue: = name\n"
+    result = Selagraph.evaluate(source, {"inputs" => {"name" => "World"}})
+    assert result["ok"], result.inspect
+    assert_includes result["graph"].to_s, "World"
+    assert_equal result, Selagraph.evaluate(source, '{"inputs":{"name":"World"}}')
+    assert_equal result, Selagraph.evaluate(source, {inputs: {name: "World"}})
+
+    counting = "~~ Scope\ntype: iso-standard.section.scope\n\n{ count(sections) }\n"
+    limited = Selagraph.evaluate(counting, {"limits" => {"steps" => 1}})
+    refute limited["ok"]
+    assert_equal "SG-Eval-001", limited["diagnostics"].first["code"]
+
+    bad = Selagraph.evaluate(counting, {"nope" => true})
+    refute bad["ok"]
+    assert_includes bad["error"], "unknown evaluate option"
+  end
+
+  def test_diff_reports_equal_and_changed_graphs
+    left = "{\ntype: probe.clause\nid: clause-7\nobligation: recommended\n}\n"
+    right = "{\ntype: probe.clause\nid: clause-7\nobligation: normative\n}\n"
+    assert_equal({"ok" => true, "equal" => true, "diff" => []}, Selagraph.diff(left, left))
+
+    changed = Selagraph.diff(left, right)
+    assert changed["ok"]
+    assert_equal false, changed["equal"]
+    change = changed["diff"].first
+    assert_equal "slot-changed", change["kind"]
+    assert_equal "document.#clause-7", change["target"]
+    assert_equal "obligation", change["slot"]
+    assert_equal "recommended", change["from"]
+    assert_equal "normative", change["to"]
+
+    diagnosed = Selagraph.diff(left, "{\ntype: note\n")
+    refute diagnosed["ok"]
+    assert_equal "SG-Lex-002", diagnosed["diagnostics"].first["code"]
+  end
+
+  def test_merge_resolves_or_reports_conflicts
+    base = "{\ntype: probe.clause\nid: clause-7\nobligation: recommended\n}\n"
+    ours = "{\ntype: probe.clause\nid: clause-7\nobligation: normative\n}\n"
+    theirs = "{\ntype: probe.clause\nid: clause-7\nobligation: may\n}\n"
+
+    clean = Selagraph.merge(base, ours, base)
+    assert clean["ok"], clean.inspect
+    assert_equal [], clean["conflicts"]
+    assert_includes clean["text"], "normative"
+    assert_equal "normative", clean["document"]["content"][0]["slots"]["obligation"]
+
+    conflicted = Selagraph.merge(base, ours, theirs)
+    refute conflicted["ok"]
+    assert_equal "SG-Diff-002", conflicted["diagnostics"].first["code"]
+    conflict = conflicted["conflicts"].first
+    assert_equal "conflict-1", conflict["id"]
+    assert_equal "document.#clause-7", conflict["target"]
+    assert_equal "obligation", conflict["slot"]
+    assert_equal "normative", conflict["ours"]
+    assert_equal "may", conflict["theirs"]
+    assert_nil conflict["resolution"]
+
+    resolved = Selagraph.merge(base, ours, theirs, "theirs")
+    assert resolved["ok"], resolved.inspect
+    assert_equal "theirs", resolved["conflicts"].first["resolution"]
+    assert_includes resolved["text"], "may"
+    assert_equal "ours", Selagraph.merge(base, ours, theirs, :ours)["conflicts"].first["resolution"]
+
+    unknown = Selagraph.merge(base, ours, theirs, "mine")
+    refute unknown["ok"]
+    assert_includes unknown["error"], "unknown merge policy"
+  end
+
+  def test_review_lists_annotations_and_validates_their_state
+    source = "review(name: ISO, date: 20170101) {\n  target: #change-1\n  state: open\n  text: A note.\n}\n"
+    value = Selagraph.review(source)
+    assert value["ok"], value.inspect
+    annotation = value["reviews"].first
+    assert_equal "ISO", annotation["reviewer"]
+    assert_equal "20170101", annotation["date"]
+    assert_equal "#change-1", annotation["target"]
+    assert_equal "open", annotation["state"]
+    assert_equal "A note.", annotation["text"]
+
+    invalid = "{\ntype: review\nid: review-1\ntarget: #change-1\nstate: pending\ntext: A note.\n}\n"
+    invalid_result = Selagraph.review(invalid)
+    refute invalid_result["ok"]
+    assert_equal "SG-Diff-003", invalid_result["diagnostics"].first["code"]
+    assert_equal "pending", invalid_result["diagnostics"].first["value"]
+    assert_equal "pending", invalid_result["reviews"].first["state"]
+
+    with_base = Selagraph.review(source, "~~ Scope\ntype: iso-standard.section.scope\n")
+    assert with_base["ok"], with_base.inspect
+    assert_equal false, with_base["equal"]
+    refute_empty with_base["diff"]
+  end
+
+  def test_convert_imports_and_projects_surfaces
+    imported = Selagraph.convert("# Title\n\nBody.\n", "markdown")
+    assert imported["ok"], imported.inspect
+    refute_empty imported["text"]
+    assert_kind_of Array, imported["losses"]
+    assert_kind_of Array, imported["diagnostics"]
+
+    source = "~~ Scope\ntype: iso-standard.section.scope\n\nBody.\n"
+    projected = Selagraph.convert(source, "sel", "markdown")
+    assert projected["ok"]
+    assert_includes projected["text"], "Body"
+
+    error = Selagraph.convert(source, "nope")
+    refute error["ok"]
+    assert_includes error["error"], "unknown surface"
+
+    unsupported = Selagraph.convert(source, :sel, "pandoc-json")
+    refute unsupported["ok"]
+    assert_equal "SG-Unresolved-006", unsupported["diagnostics"].first["code"]
+  end
+
+  def test_render_serves_options_stream_and_source_map
+    source = "~~ Code\ntype: iso-standard.section.scope\n\n{\ntype: code\nsurface: ruby\n\nputs \"Hello\"\n}\n"
+    plain = Selagraph.render(source, "json")
+    assert plain["ok"], plain.inspect
+    assert_includes plain["output"], "iso-standard.section.scope"
+    assert_equal [], plain["losses"]
+
+    styled = Selagraph.render(source, "html", {"theme" => "dark", "highlight" => true})
+    assert styled["ok"], styled.inspect
+    assert_includes styled["output"], "<style"
+    assert_includes styled["output"], "color-scheme: dark"
+    assert_includes styled["output"], "tok-"
+
+    streamed = Selagraph.render(
+      source, "html", {"stream" => true, "theme" => "dark", "highlight" => true}
+    )
+    assert streamed["ok"], streamed.inspect
+    assert_equal styled["output"], streamed["output"]
+    refute_empty streamed["chunks"]
+    assert streamed["chunks"].all? { |chunk| chunk["event"].is_a?(String) }
+
+    mapped = Selagraph.render(source, "html", {"source_map" => true})
+    assert mapped["ok"], mapped.inspect
+    assert_equal "html", mapped["source_map"]["target"]
+    refute_empty mapped["source_map"]["entries"]
+
+    both = Selagraph.render(source, "html", {"stream" => true, "source_map" => true})
+    refute both["ok"]
+    assert_includes both["error"], "cannot be combined"
+
+    option_error = Selagraph.render(source, "html", {"nope" => true})
+    refute option_error["ok"]
+    assert_includes option_error["error"], "unknown render option"
+
+    theme_error = Selagraph.render(source, "html", {"theme" => "neon"})
+    refute theme_error["ok"]
+    assert_includes theme_error["error"], "unknown theme"
+
+    target_error = Selagraph.render(source, "rxl")
+    refute target_error["ok"]
+    assert_equal "SG-Unresolved-006", target_error["diagnostics"].first["code"]
+
+    english = Selagraph.render("{\ntype: note\n", "json")
+    localized = Selagraph.render("{\ntype: note\n", "json", {"locale" => "fr"})
+    refute english["ok"]
+    refute localized["ok"]
+    assert_equal "SG-Lex-002", localized["diagnostics"].first["code"]
+    refute_equal english["diagnostics"].first["message"], localized["diagnostics"].first["message"]
+  end
+
+  def test_protect_and_verify_chain_use_security_options
+    muted = "{\ntype: draft-note\nid: note-1\nsecurity.muted: true\n\nThe note is preserved and produces no output.\n}\n"
+    value = Selagraph.protect(muted)
+    assert value["ok"], value.inspect
+    assert_equal "public", value["classifications"]["document"]
+    assert_equal [], value["anchors"]
+    assert_equal 1, value["muted"].length
+    assert_equal 64, value["muted"].values.first.length
+    refute_includes value["output"], "preserved"
+
+    protected_doc = "security.cert {\n  name: alice\n  sha3-256: \"…\"\n}\n\n{\ntype: clause\nid: clause-1\nclassification: confidential\nsecurity.protected {\n  recipients: [alice]\n  algorithm: aes-256-gcm\n}\n\nThe moisture content shall not exceed 15 %.\n}\n"
+    options = {
+      "holder" => "alice",
+      "capabilities" => {"reader" => ["alice"]},
+      "keys" => {"alice" => "correct horse battery staple"},
+      "now" => "2026-01-01",
+    }
+    protected_result = Selagraph.protect(protected_doc, options)
+    assert protected_result["ok"], protected_result.inspect
+    assert protected_result["protected"].any? { |path| path.end_with?("#clause-1") }
+    refute_includes protected_result["output"], "moisture"
+
+    missing = Selagraph.protect(protected_doc)
+    refute missing["ok"]
+    assert_equal "SG-Security-011", missing["diagnostics"].first["code"]
+
+    bad = Selagraph.protect(muted, {"view" => "full"})
+    refute bad["ok"]
+    assert_includes bad["error"], "unknown protect option"
+
+    plain = "~~ Scope\ntype: iso-standard.section.scope\n"
+    assert_equal({"ok" => true, "anchors" => []}, Selagraph.verify_chain(plain))
+
+    anchored = "security.cert {\n  name: alice\n  sha3-256: \"0000000000000000000000000000000000000000000000000000000000000000\"\n}\n\n{\ntype: clause\nid: clause-1\n\nAnchored clause.\n}\n\nsecurity.chain-anchor {\n  id: anchor-1\n  parents: []\n  signer: alice\n  timestamp: 2026-12-27T10:00:00Z\n  payload-hash: \"sha3-256:0000000000000000000000000000000000000000000000000000000000000000\"\n  signature: \"ml-dsa:00\"\n}\n"
+    failed = Selagraph.verify_chain(anchored)
+    refute failed["ok"]
+    assert_equal "SG-Security-007", failed["diagnostics"].first["code"]
+  end
+
+  def test_lock_resolves_imports_in_memory
+    Selagraph.install_files("models/m.selm" => MODEL)
+    value = Selagraph.lock(MODEL_SOURCE)
+    assert value["ok"], value.inspect
+    assert_equal "0.0.0", value["entries"]["m"]["version"]
+    assert_equal "models/m.selm", value["entries"]["m"]["location"]
+    assert_match(/\Asha3-256:\h{64}\z/, value["entries"]["m"]["checksum"])
+    assert_includes value["lock"], "m:"
+    assert_includes value["lock"], "location: models/m.selm"
+
+    empty = Selagraph.lock("~~ Scope\ntype: iso-standard.section.scope\n")
+    assert empty["ok"], empty.inspect
+    assert_equal({}, empty["entries"])
+
+    Selagraph.install_files({})
+    missing = Selagraph.lock(MODEL_SOURCE)
+    refute missing["ok"]
+    assert missing["diagnostics"].first["code"].start_with?("SG-IO-00")
   end
 
   def test_project_returns_the_json_output

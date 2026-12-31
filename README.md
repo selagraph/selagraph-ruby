@@ -45,9 +45,13 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
   `{"ok" => true, "diagnostics" => []}` or diagnostics.
 - `Selagraph.evaluate(source, options = nil)` — evaluate a document and
   return its evaluated model graph: `{"ok" => true, "graph" => {...}}` or
-  diagnostics. `options` is accepted for signature compatibility with the C
-  ABI (`selagraph-ffi`), which ignores its options argument too; it has no
-  effect.
+  diagnostics. `options` is an optional Hash (or its JSON text) with
+  `limits` (an object of numeric budgets `steps`, `iterations`, `depth` and
+  `output`; a `limits { … }` node of the document overrides the fields it
+  names) and `inputs` (an object of external input name to value bound
+  before the document's own `let` bindings), as the C ABI's
+  `selagraph_evaluate` takes them. An unknown or malformed option returns
+  `{"ok" => false, "error" => "..."}`.
 - `Selagraph.project(source, target)` — project a document to a target
   (`json` today): `{"ok" => true, "output" => "..."}` or diagnostics.
 - `Selagraph.fmt(source)` — format a document in its canonical form:
@@ -86,6 +90,56 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
   "clause", "message"}]}` or `{"ok" => false, "error" => "..."}`.
 - `Selagraph.test_files(files)` — run a conformance suite given in memory: a
   Hash of suite-relative path to text, with the same result as `test`.
+- `Selagraph.diff(base, source)` — semantic diff of two documents
+  (Extension 10): `{"ok" => true, "equal" => true|false, "diff" => [...]}`
+  or diagnostics. Each change carries `kind` (`node-added`, `node-removed`,
+  `slot-changed`, `content-changed`), `target`, and the operation's fields
+  (`type` for `node-added`; `slot`, `from`, `to` for `slot-changed`).
+- `Selagraph.merge(base, ours, theirs, policy = nil)` — three-way merge
+  (Extension 10). A clean or policy-resolved merge (`policy` is `ours`,
+  `theirs` or `both`) returns `{"ok" => true, "conflicts" => [{id, target,
+  slot, ours, theirs, resolution}], "text" => "...", "document" => {...}}`;
+  unresolved conflicts return `{"ok" => false, "diagnostics" => [...SG-Diff-002
+  ...], "conflicts" => [...]}`; an unknown policy returns `{"ok" => false,
+  "error" => "..."}`.
+- `Selagraph.review(source, base = nil)` — list the review annotations of a
+  document (Extension 10): `{"ok" => true, "reviews" => [{path, reviewer,
+  date, target, state, text}], ...}`; with a baseline the result also carries
+  `equal` and `diff` from `base` to `source`. Invalid annotation states
+  report `SG-Diff-003`.
+- `Selagraph.convert(source, from_surface, to_surface = nil)` — convert a
+  document between surfaces (Extension 2). Surface names are `sel`,
+  `asciidoc` (`adoc`), `markdown` (`md`) and `pandoc-json` (`pandoc`);
+  `to_surface` defaults to `sel`: `{"ok" => true, "text" => "...", "losses"
+  => [{path, reason}], "diagnostics" => [...]}` or diagnostics. An unknown
+  surface returns `{"ok" => false, "error" => "..."}`.
+- `Selagraph.render(source, target, options = nil)` — render a document to a
+  projection target with the options of the CLI `render` verb: `theme`
+  (`default`, `light`, `dark`, `print`), `highlight`, `stream`, `source_map`,
+  `locale`, and the security view options `view` (`full`, `protected`,
+  `sanitized`), `holder`, `capabilities`, `keys` and `now`. Returns
+  `{"ok" => true, "output" => "...", "losses" => [...]}`, with `chunks` when
+  `stream` is set or `source_map` when `source_map` is set (binary output
+  carries `output_hex`), or diagnostics. Unknown or malformed options return
+  `{"ok" => false, "error" => "..."}`.
+- `Selagraph.protect(source, options = nil)` — protect a document
+  (Extension 7): classify its nodes, encrypt protected content, mute muted
+  content and sign chain anchors. `options` accepts `holder`, `capabilities`,
+  `keys`, `now` and `target` (`json` by default). Returns `{"ok" => true,
+  "target" => "...", "output" => "...", "classifications" => {path =>
+  level}, "anchors" => [{id, path, ok, reason}], "muted" => {path =>
+  address}, "protected" => [path]}` or diagnostics.
+- `Selagraph.verify_chain(source, options = nil)` — verify the chain anchors
+  of a document (Extension 7): `{"ok" => true, "anchors" => [{id, path, ok,
+  reason}]}` or diagnostics (a failed anchor is `SG-Security-007`).
+- `Selagraph.lock(source)` — resolve the model imports of a document into the
+  lockfile text without writing a file: `{"ok" => true, "lock" => "<yaml>",
+  "entries" => {module => {version, location, checksum}}}` or diagnostics.
+
+The option arguments of `evaluate`, `render`, `protect` and `verify_chain`
+are Ruby Hashes (symbol or string keys; values nil, boolean, number, string,
+symbol, array or Hash) or their JSON text. Unknown options and malformed
+values return `{"ok" => false, "error" => "..."}` as the C ABI does.
 
 `use <module> from "<path>"` resolves relative model imports against the
 process working directory, matching the C ABI (`WORKING_BASE = ""`); install

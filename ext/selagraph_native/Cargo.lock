@@ -1765,9 +1765,9 @@ dependencies = [
 
 [[package]]
 name = "selagraph"
-version = "0.0.17"
+version = "0.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e24674af75480872bc7d112560b065016c5a1f6af57f9682134351294c090c98"
+checksum = "54ebf2549bd7ca14330b0847c605e44a865480b2e2aace36b8aa04a27b281eb7"
 dependencies = [
  "enprot",
  "hex",
@@ -1777,6 +1777,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha3",
+ "toml",
 ]
 
 [[package]]
