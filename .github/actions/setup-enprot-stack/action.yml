@@ -26,7 +26,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: .selagraph-rs/target/ci-stack
-        key: botan-static-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.16-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
+        key: botan-static-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.17-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
 
     - name: Cache rnp-src build artifacts
       uses: actions/cache@v4
@@ -35,7 +35,7 @@ runs:
           tmp/*/selagraph_native/*/target/rnp-src-botan-cache
           tmp/*/selagraph_native/*/target/debug/build/rnp-sys-*/out
           tmp/*/selagraph_native/*/target/release/build/rnp-sys-*/out
-        key: rnp-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.16-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
+        key: rnp-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.17-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
 
     - name: Prepare minimal Botan source
       shell: bash
