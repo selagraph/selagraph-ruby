@@ -222,7 +222,7 @@ class SelagraphRuntimeTest < Minitest::Test
     refute theme_error["ok"]
     assert_includes theme_error["error"], "unknown theme"
 
-    target_error = Selagraph.render(source, "rxl")
+    target_error = Selagraph.render(source, "htmk")
     refute target_error["ok"]
     assert_equal "SG-Unresolved-006", target_error["diagnostics"].first["code"]
 
@@ -355,7 +355,7 @@ class SelagraphRuntimeTest < Minitest::Test
       annotation.annotation-section annotation.entry annotation.hierarchy annotation.marker
       annotation.reference annotation.registry annotation.section annotation.text
       annotation.text-block cham.annotation cham.annotation-section cham.book cham.frontmatter
-      cham.marker cham.part cham.piece cham.reference cham.registry cham.text-block
+      cham.marker cham.part cham.piece cham.reference cham.registry cham.subordinate cham.text-block
       rice.definition rice.note rice.sample
     ]
     assert_equal({"ok" => true, "types" => builtin_types}, Selagraph.types)
