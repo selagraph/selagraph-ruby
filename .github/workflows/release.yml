@@ -37,11 +37,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out the engine at selagraph-v0.0.16
+      - name: Check out the engine at selagraph-v0.0.17
         uses: actions/checkout@v4
         with:
           repository: selagraph/selagraph-rs
-          ref: selagraph-v0.0.16
+          ref: selagraph-v0.0.17
           path: .selagraph-rs
           submodules: recursive
           persist-credentials: false
@@ -84,11 +84,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out the engine at selagraph-v0.0.16
+      - name: Check out the engine at selagraph-v0.0.17
         uses: actions/checkout@v4
         with:
           repository: selagraph/selagraph-rs
-          ref: selagraph-v0.0.16
+          ref: selagraph-v0.0.17
           path: .selagraph-rs
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
