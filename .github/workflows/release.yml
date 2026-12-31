@@ -4,7 +4,9 @@
 #   GitHub repository: selagraph/selagraph-ruby, workflow: release.yml,
 #   environment: rubygems
 #
-# Two jobs:
+# Three jobs:
+#   test      compiles the extension and runs the tests against the engine
+#             testsuite, before anything is published;
 #   publish   builds and pushes the source gem and creates the vX.Y.Z tag
 #             (rubygems/release-gem);
 #   platform  builds the x86_64-linux gem with the extension compiled and
@@ -28,8 +30,38 @@ permissions:
   id-token: write
 
 jobs:
+  test:
+    name: Test the extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the engine at selagraph-v0.0.16
+        uses: actions/checkout@v4
+        with:
+          repository: selagraph/selagraph-rs
+          ref: selagraph-v0.0.16
+          path: .selagraph-rs
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up the enprot native stack
+        uses: ./.github/actions/setup-enprot-stack
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Compile the native extension
+        run: bundle exec rake compile
+      - name: Run the tests
+        run: ruby -Ilib test/test_selagraph.rb
+        env:
+          SELAGRAPH_SUITE: ${{ github.workspace }}/.selagraph-rs/testsuite
+
   publish:
     name: Publish to RubyGems
+    needs: test
     if: ${{ !inputs.platform_only }}
     runs-on: ubuntu-latest
     environment: rubygems
@@ -45,17 +77,27 @@ jobs:
 
   platform:
     name: Publish the platform gem
+    needs: test
     runs-on: ubuntu-latest
     environment: rubygems
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out the engine at selagraph-v0.0.16
+        uses: actions/checkout@v4
+        with:
+          repository: selagraph/selagraph-rs
+          ref: selagraph-v0.0.16
+          path: .selagraph-rs
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up the enprot native stack
+        uses: ./.github/actions/setup-enprot-stack
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
           bundler-cache: true
-      - uses: dtolnay/rust-toolchain@stable
       - name: Compile the native extension
         run: bundle exec rake compile
       - name: Configure trusted publishing credentials
