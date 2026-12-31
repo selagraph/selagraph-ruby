@@ -351,10 +351,14 @@ class SelagraphRuntimeTest < Minitest::Test
     assert_equal "Sample", description["description"]["class"]
     assert_equal %w[mass moisture origin tags], description["description"]["slots"]
 
-    assert_equal(
-      {"ok" => true, "types" => %w[rice.definition rice.note rice.sample]},
-      Selagraph.types
-    )
+    builtin_types = %w[
+      annotation.annotation-section annotation.entry annotation.hierarchy annotation.marker
+      annotation.reference annotation.registry annotation.section annotation.text
+      annotation.text-block cham.annotation cham.annotation-section cham.book cham.frontmatter
+      cham.marker cham.part cham.piece cham.reference cham.registry cham.text-block
+      rice.definition rice.note rice.sample
+    ]
+    assert_equal({"ok" => true, "types" => builtin_types}, Selagraph.types)
     assert_equal Selagraph.types, Selagraph.types(nil)
     assert_equal description, Selagraph.describe("rice.sample", nil)
 
