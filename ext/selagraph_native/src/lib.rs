@@ -1170,6 +1170,8 @@ fn merge(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
                     selagraph::change::value_json(&conflict.theirs)
                 ),
                 span: None,
+                constraint: None,
+                suggestion: None,
             })
             .collect();
         let unresolved_json = Json::Array(unresolved.iter().map(|c| conflict_json(c)).collect());
