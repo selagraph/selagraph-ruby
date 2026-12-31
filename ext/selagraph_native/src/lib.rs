@@ -8,9 +8,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use magnus::{function, prelude::*, Error, RHash, Ruby, Value};
+use magnus::r_hash::ForEach;
+use magnus::{function, prelude::*, Error, RArray, RHash, RString, Ruby, Symbol, Value};
+use serde_json::{json, Map as JsonMap, Value as Json};
 
-use selagraph::core::Diagnostic;
+use selagraph::change::MergePolicy;
+use selagraph::core::{Diagnostic, Span};
+use selagraph::projections::{HtmlOptions, ProjectOptions, Theme};
 use selagraph::Document;
 
 /// The base directory relative model imports resolve against: the working
@@ -175,8 +179,12 @@ fn check(ruby: &Ruby, source: String) -> Result<Value, Error> {
 
 /// Evaluate a document and return its evaluated model graph.
 ///
-/// The optional second argument (evaluation options) is accepted for API
-/// compatibility and ignored, as the C ABI ignores its options argument.
+/// The optional second argument is an options Hash (or its JSON text) with the
+/// optional `limits` (an object of numeric budgets `steps`, `iterations`,
+/// `depth` and `output`, the baseline a `limits { … }` node of the document
+/// overrides) and `inputs` (an object of external input name to value) fields,
+/// as the C ABI's `selagraph_evaluate` takes them. A malformed or unknown
+/// option returns `{"ok" => false, "error" => "..."}`.
 fn evaluate(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
     if args.is_empty() || args.len() > 2 {
         return Err(Error::new(
@@ -188,16 +196,31 @@ fn evaluate(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
         ));
     }
     let source: String = String::try_convert(args[0])?;
+    let options = options_input(ruby, args.get(1).copied())?;
+    let parsed_options = match parse_evaluate_options(options) {
+        Ok(options) => options,
+        Err(message) => return error_hash(ruby, &message),
+    };
     match parse_document(&source) {
         Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
-        Ok(document) => match selagraph::eval::evaluate(&document) {
-            Ok(evaluated) => {
-                let hash = ok_hash(ruby)?;
-                hash.aset(ruby.str_new("graph"), graph_value(ruby, &evaluated)?)?;
-                Ok(hash.as_value())
+        Ok(document) => {
+            let evaluated = match &parsed_options {
+                Some(options) => selagraph::eval::evaluate_with_inputs_and_limits(
+                    &document,
+                    &options.inputs,
+                    &options.limits,
+                ),
+                None => selagraph::eval::evaluate(&document),
+            };
+            match evaluated {
+                Ok(evaluated) => {
+                    let hash = ok_hash(ruby)?;
+                    hash.aset(ruby.str_new("graph"), graph_value(ruby, &evaluated)?)?;
+                    Ok(hash.as_value())
+                }
+                Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
             }
-            Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
-        },
+        }
     }
 }
 
@@ -480,6 +503,1115 @@ fn test_files(ruby: &Ruby, files: RHash) -> Result<Value, Error> {
     suite_result(ruby, selagraph::conformance::run_suite_from_files(&files))
 }
 
+/// An error result: `{"ok" => false, "error" => "..."}`.
+fn error_hash(ruby: &Ruby, message: &str) -> Result<Value, Error> {
+    let hash = ruby.hash_new();
+    hash.aset(ruby.str_new("ok"), false)?;
+    hash.aset(ruby.str_new("error"), ruby.str_new(message))?;
+    Ok(hash.as_value())
+}
+
+/// A Ruby String or Symbol argument as text.
+fn string_arg(value: Value) -> Result<String, Error> {
+    if let Some(symbol) = Symbol::from_value(value) {
+        return Ok(symbol.name()?.into_owned());
+    }
+    String::try_convert(value)
+}
+
+/// A Hash key as text: a String or a Symbol.
+fn ruby_key(ruby: &Ruby, key: Value) -> Result<String, Error> {
+    if let Some(symbol) = Symbol::from_value(key) {
+        return Ok(symbol.name()?.into_owned());
+    }
+    if key.is_kind_of(ruby.class_string()) {
+        return RString::try_convert(key)?.to_string();
+    }
+    Err(Error::new(
+        ruby.exception_type_error(),
+        "the option hash keys must be strings or symbols",
+    ))
+}
+
+fn number_from_f64(ruby: &Ruby, float: f64) -> Result<Json, Error> {
+    match serde_json::Number::from_f64(float) {
+        Some(number) => Ok(Json::Number(number)),
+        None => Err(Error::new(
+            ruby.exception_range_error(),
+            format!("{float} is not a JSON number"),
+        )),
+    }
+}
+
+/// Convert a Ruby value into the JSON value model: nil, true/false, Integer,
+/// Float, String, Symbol (as a string), Array and Hash (String or Symbol
+/// keys).
+fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
+    if value.is_nil() {
+        return Ok(Json::Null);
+    }
+    if value.is_kind_of(ruby.class_true_class()) {
+        return Ok(Json::Bool(true));
+    }
+    if value.is_kind_of(ruby.class_false_class()) {
+        return Ok(Json::Bool(false));
+    }
+    if value.is_kind_of(ruby.class_integer()) {
+        if let Ok(integer) = i64::try_convert(value) {
+            return Ok(Json::Number(integer.into()));
+        }
+        if let Ok(integer) = u64::try_convert(value) {
+            return Ok(Json::Number(integer.into()));
+        }
+        let float = f64::try_convert(value)?;
+        return number_from_f64(ruby, float);
+    }
+    if value.is_kind_of(ruby.class_float()) {
+        let float = f64::try_convert(value)?;
+        return number_from_f64(ruby, float);
+    }
+    if value.is_kind_of(ruby.class_string()) {
+        let text = RString::try_convert(value)?.to_string()?;
+        return Ok(Json::String(text));
+    }
+    if let Some(symbol) = Symbol::from_value(value) {
+        return Ok(Json::String(symbol.name()?.into_owned()));
+    }
+    if let Some(array) = RArray::from_value(value) {
+        let len = array.len();
+        let mut items = Vec::with_capacity(len);
+        for index in 0..len {
+            let item: Value = array.entry(index as isize)?;
+            items.push(ruby_to_json(ruby, item)?);
+        }
+        return Ok(Json::Array(items));
+    }
+    if let Some(hash) = RHash::from_value(value) {
+        let mut object = JsonMap::new();
+        hash.foreach(|key: Value, item: Value| {
+            let name = ruby_key(ruby, key)?;
+            let converted = ruby_to_json(ruby, item)?;
+            object.insert(name, converted);
+            Ok(ForEach::Continue)
+        })?;
+        return Ok(Json::Object(object));
+    }
+    Err(Error::new(
+        ruby.exception_type_error(),
+        "the option value must be nil, true, false, a number, a string, a symbol, an array or a hash",
+    ))
+}
+
+/// A JSON value the option parsers read, or option text that was not JSON.
+enum OptionsInput {
+    Json(Json),
+    InvalidJson(String),
+}
+
+/// Read an optional options argument: nil for defaults, a Hash of options, or
+/// option text as a JSON string.
+fn options_input(ruby: &Ruby, value: Option<Value>) -> Result<Option<OptionsInput>, Error> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_nil() {
+        return Ok(None);
+    }
+    if let Some(text) = RString::from_value(value) {
+        let text = text.to_string()?;
+        return Ok(Some(match serde_json::from_str::<Json>(&text) {
+            Ok(json) => OptionsInput::Json(json),
+            Err(error) => OptionsInput::InvalidJson(error.to_string()),
+        }));
+    }
+    Ok(Some(OptionsInput::Json(ruby_to_json(ruby, value)?)))
+}
+
+fn json_kind(value: &Json) -> &'static str {
+    match value {
+        Json::Null => "null",
+        Json::Bool(_) => "a boolean",
+        Json::Number(_) => "a number",
+        Json::String(_) => "a string",
+        Json::Array(_) => "an array",
+        Json::Object(_) => "an object",
+    }
+}
+
+fn options_object(
+    input: Option<OptionsInput>,
+    verb: &str,
+) -> Result<JsonMap<String, Json>, String> {
+    let Some(input) = input else {
+        return Ok(JsonMap::new());
+    };
+    match input {
+        OptionsInput::InvalidJson(error) => {
+            Err(format!("the {verb} options are not valid JSON: {error}"))
+        }
+        OptionsInput::Json(Json::Object(object)) => Ok(object),
+        OptionsInput::Json(other) => Err(format!(
+            "the {verb} options must be a JSON object, got {}",
+            json_kind(&other)
+        )),
+    }
+}
+
+fn check_options(
+    object: &JsonMap<String, Json>,
+    allowed: &[&str],
+    verb: &str,
+) -> Result<(), String> {
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("unknown {verb} option `{key}`"));
+        }
+    }
+    Ok(())
+}
+
+fn string_option(value: &Json, verb: &str, key: &str) -> Result<String, String> {
+    value.as_str().map(str::to_string).ok_or_else(|| {
+        format!(
+            "the {verb} option `{key}` must be a string, got {}",
+            json_kind(value)
+        )
+    })
+}
+
+fn bool_option(value: &Json, verb: &str, key: &str) -> Result<bool, String> {
+    value.as_bool().ok_or_else(|| {
+        format!(
+            "the {verb} option `{key}` must be a boolean, got {}",
+            json_kind(value)
+        )
+    })
+}
+
+struct EvaluateOptions {
+    limits: selagraph::eval::Limits,
+    inputs: BTreeMap<String, selagraph::core::Value>,
+}
+
+fn parse_evaluate_options(input: Option<OptionsInput>) -> Result<Option<EvaluateOptions>, String> {
+    if input.is_none() {
+        return Ok(None);
+    }
+    let object = options_object(input, "evaluate")?;
+    check_options(&object, &["limits", "inputs"], "evaluate")?;
+    let mut limits = selagraph::eval::Limits::default();
+    let mut inputs = BTreeMap::new();
+    for (key, value) in &object {
+        match key.as_str() {
+            "limits" => limits = parse_limits(value)?,
+            "inputs" => inputs = parse_inputs(value)?,
+            _ => unreachable!("the option keys were checked above"),
+        }
+    }
+    Ok(Some(EvaluateOptions { limits, inputs }))
+}
+
+fn parse_limits(value: &Json) -> Result<selagraph::eval::Limits, String> {
+    let Json::Object(object) = value else {
+        return Err(format!(
+            "the evaluate option `limits` must be a JSON object of numeric budgets, got {}",
+            json_kind(value)
+        ));
+    };
+    let mut limits = selagraph::eval::Limits::default();
+    for (key, value) in object {
+        let Some(number) = value.as_u64() else {
+            return Err(format!(
+                "the evaluate option `limits.{key}` must be a non-negative integer, got {}",
+                json_kind(value)
+            ));
+        };
+        let number = usize::try_from(number).map_err(|_| {
+            format!("the evaluate option `limits.{key}` is out of range for this target")
+        })?;
+        match key.as_str() {
+            "steps" => limits.steps = number,
+            "iterations" => limits.iterations = number,
+            "depth" => limits.depth = number,
+            "output" => limits.output = number,
+            other => return Err(format!("unknown evaluation limit `{other}`")),
+        }
+    }
+    Ok(limits)
+}
+
+fn parse_inputs(value: &Json) -> Result<BTreeMap<String, selagraph::core::Value>, String> {
+    let Json::Object(object) = value else {
+        return Err(format!(
+            "the evaluate option `inputs` must be a JSON object of input name to JSON value, got {}",
+            json_kind(value)
+        ));
+    };
+    Ok(object
+        .iter()
+        .map(|(name, value)| (name.clone(), json_to_value(value)))
+        .collect())
+}
+
+fn json_to_value(value: &Json) -> selagraph::core::Value {
+    match value {
+        Json::Null => selagraph::core::Value::Nil,
+        Json::Bool(flag) => selagraph::core::Value::Boolean(*flag),
+        Json::Number(number) => selagraph::core::Value::Number(number.as_f64().unwrap_or(0.0)),
+        Json::String(text) => selagraph::core::Value::Text(text.clone()),
+        Json::Array(items) => {
+            selagraph::core::Value::List(items.iter().map(json_to_value).collect())
+        }
+        Json::Object(map) => selagraph::core::Value::Map(
+            map.iter()
+                .map(|(key, item)| (key.clone(), json_to_value(item)))
+                .collect(),
+        ),
+    }
+}
+
+#[derive(Default)]
+struct SecurityJson {
+    view: Option<selagraph::security::View>,
+    options: selagraph::security::SecurityOptions,
+    explicit: bool,
+}
+
+struct RenderJson {
+    theme: Theme,
+    highlight: bool,
+    stream: bool,
+    source_map: bool,
+    locale: Option<String>,
+    security: SecurityJson,
+}
+
+fn parse_render_options(input: Option<OptionsInput>) -> Result<RenderJson, String> {
+    let object = options_object(input, "render")?;
+    check_options(
+        &object,
+        &[
+            "theme",
+            "highlight",
+            "stream",
+            "source_map",
+            "locale",
+            "view",
+            "holder",
+            "capabilities",
+            "keys",
+            "now",
+        ],
+        "render",
+    )?;
+    let mut render = RenderJson {
+        theme: Theme::Default,
+        highlight: false,
+        stream: false,
+        source_map: false,
+        locale: None,
+        security: SecurityJson::default(),
+    };
+    for (key, value) in &object {
+        match key.as_str() {
+            "theme" => {
+                let name = string_option(value, "render", "theme")?;
+                render.theme = Theme::from_name(&name).ok_or_else(|| {
+                    format!("unknown theme `{name}` (expected default, light, dark or print)")
+                })?;
+            }
+            "highlight" => render.highlight = bool_option(value, "render", "highlight")?,
+            "stream" => render.stream = bool_option(value, "render", "stream")?,
+            "source_map" => render.source_map = bool_option(value, "render", "source_map")?,
+            "locale" => render.locale = Some(string_option(value, "render", "locale")?),
+            _ => {
+                parse_security_field(&mut render.security, key, value, "render")?;
+            }
+        }
+    }
+    Ok(render)
+}
+
+fn security_options(
+    object: &JsonMap<String, Json>,
+    verb: &str,
+    allow_view: bool,
+    allow_target: bool,
+) -> Result<SecurityJson, String> {
+    let mut allowed = vec!["holder", "capabilities", "keys", "now"];
+    if allow_view {
+        allowed.push("view");
+    }
+    if allow_target {
+        allowed.push("target");
+    }
+    check_options(object, &allowed, verb)?;
+    let mut parsed = SecurityJson::default();
+    for (key, value) in object {
+        parse_security_field(&mut parsed, key, value, verb)?;
+    }
+    Ok(parsed)
+}
+
+fn parse_security_field(
+    parsed: &mut SecurityJson,
+    key: &str,
+    value: &Json,
+    verb: &str,
+) -> Result<bool, String> {
+    match key {
+        "holder" => {
+            parsed.options.holder = Some(string_option(value, verb, "holder")?);
+            parsed.explicit = true;
+            Ok(true)
+        }
+        "capabilities" => {
+            apply_capabilities(&mut parsed.options.capabilities, value, verb)?;
+            parsed.explicit = true;
+            Ok(true)
+        }
+        "keys" => {
+            apply_keys(&mut parsed.options.keys, value, verb)?;
+            parsed.explicit = true;
+            Ok(true)
+        }
+        "now" => {
+            parsed.options.now = Some(string_option(value, verb, "now")?);
+            parsed.explicit = true;
+            Ok(true)
+        }
+        "view" => {
+            let name = string_option(value, verb, "view")?;
+            let view = selagraph::security::View::parse(&name).ok_or_else(|| {
+                format!("unknown view `{name}` for {verb} (expected full, protected or sanitized)")
+            })?;
+            parsed.view = Some(view);
+            parsed.explicit = true;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn apply_capabilities(
+    capabilities: &mut BTreeMap<String, Vec<String>>,
+    value: &Json,
+    verb: &str,
+) -> Result<(), String> {
+    match value {
+        Json::Object(map) => {
+            for (role, holders) in map {
+                let entry = capabilities.entry(role.clone()).or_default();
+                match holders {
+                    Json::String(holder) => entry.push(holder.clone()),
+                    Json::Array(items) => {
+                        for item in items {
+                            let Some(holder) = item.as_str() else {
+                                return Err(format!(
+                                    "the {verb} option `capabilities.{role}` must be a string or an array of strings, got {} in the array",
+                                    json_kind(item)
+                                ));
+                            };
+                            entry.push(holder.to_string());
+                        }
+                    }
+                    other => {
+                        return Err(format!(
+                            "the {verb} option `capabilities.{role}` must be a string or an array of strings, got {}",
+                            json_kind(other)
+                        ))
+                    }
+                }
+            }
+            Ok(())
+        }
+        Json::Array(items) => {
+            for item in items {
+                let Some(spec) = item.as_str() else {
+                    return Err(format!(
+                        "the {verb} option `capabilities` array must hold `role=holder` strings, got {}",
+                        json_kind(item)
+                    ));
+                };
+                let Some((role, holder)) = spec.split_once('=') else {
+                    return Err(format!("the {verb} capability `{spec}` needs <role>=<holder>"));
+                };
+                capabilities
+                    .entry(role.to_string())
+                    .or_default()
+                    .push(holder.to_string());
+            }
+            Ok(())
+        }
+        other => Err(format!(
+            "the {verb} option `capabilities` must be an object of role to holder or holders, or an array of `role=holder` strings, got {}",
+            json_kind(other)
+        )),
+    }
+}
+
+fn apply_keys(keys: &mut BTreeMap<String, String>, value: &Json, verb: &str) -> Result<(), String> {
+    let Json::Object(map) = value else {
+        return Err(format!(
+            "the {verb} option `keys` must be a JSON object of key name to key material, got {}",
+            json_kind(value)
+        ));
+    };
+    for (name, material) in map {
+        let Some(material) = material.as_str() else {
+            return Err(format!(
+                "the {verb} option `keys.{name}` must be a string, got {}",
+                json_kind(material)
+            ));
+        };
+        keys.insert(name.clone(), material.to_string());
+    }
+    Ok(())
+}
+
+fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
+    let mut object = JsonMap::new();
+    object.insert("code".to_string(), Json::String(diagnostic.code.clone()));
+    object.insert("path".to_string(), Json::String(diagnostic.path.clone()));
+    if let Some(slot) = &diagnostic.slot {
+        object.insert("slot".to_string(), Json::String(slot.clone()));
+    }
+    if let Some(value) = &diagnostic.value {
+        object.insert("value".to_string(), Json::String(value.clone()));
+    }
+    object.insert(
+        "message".to_string(),
+        Json::String(diagnostic.message.clone()),
+    );
+    Json::Object(object)
+}
+
+fn diagnostics_array(diagnostics: &[Diagnostic]) -> Json {
+    Json::Array(diagnostics.iter().map(diagnostic_json).collect())
+}
+
+fn diagnostics_result_with_locale(
+    ruby: &Ruby,
+    locale: Option<&str>,
+    diagnostics: &[Diagnostic],
+) -> Result<Value, Error> {
+    match locale {
+        Some(locale) if !locale.trim().is_empty() => {
+            let localized = selagraph::locales::localize_all(locale, diagnostics);
+            diagnostics_result(ruby, &localized)
+        }
+        _ => diagnostics_result(ruby, diagnostics),
+    }
+}
+
+fn span_json(span: &Span) -> Json {
+    json!({
+        "start": span.start,
+        "end": span.end,
+        "line": span.line,
+        "column": span.column,
+    })
+}
+
+fn insert_output(object: &mut JsonMap<String, Json>, bytes: &[u8]) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => {
+            object.insert("output".to_string(), Json::String(text.to_string()));
+        }
+        Err(_) => {
+            object.insert("output".to_string(), Json::Null);
+            object.insert("output_hex".to_string(), Json::String(hex_encode(bytes)));
+        }
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn changes_json(changes: &[selagraph::change::Change]) -> Json {
+    let canonical: Json =
+        serde_json::from_str(&selagraph::change::canonical_diff(changes, None, None))
+            .unwrap_or(Json::Null);
+    canonical
+        .get("diff")
+        .cloned()
+        .unwrap_or_else(|| Json::Array(Vec::new()))
+}
+
+fn conflict_json(conflict: &selagraph::change::Conflict) -> Json {
+    json!({
+        "id": conflict.id,
+        "target": conflict.target,
+        "slot": conflict.slot,
+        "ours": selagraph::change::value_json(&conflict.ours),
+        "theirs": selagraph::change::value_json(&conflict.theirs),
+        "resolution": conflict.resolution.map(MergePolicy::as_str),
+    })
+}
+
+fn reviews_json(annotations: &[selagraph::change::ReviewAnnotation]) -> Json {
+    Json::Array(
+        annotations
+            .iter()
+            .map(|annotation| {
+                json!({
+                    "path": annotation.path,
+                    "reviewer": annotation.reviewer,
+                    "date": annotation.date,
+                    "target": annotation.target,
+                    "state": annotation.state,
+                    "text": annotation.text,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Semantic diff of two Selagraph documents (Extension 10, *The diff*):
+/// `{"ok" => true, "equal" => true|false, "diff" => [...]}` or diagnostics.
+fn diff(ruby: &Ruby, base: String, source: String) -> Result<Value, Error> {
+    let base_document = match parse_document(&base) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let source_document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    match selagraph::change::diff(&base_document, &source_document) {
+        Ok(changes) => json_to_ruby(
+            ruby,
+            &json!({
+                "ok": true,
+                "equal": changes.is_empty(),
+                "diff": changes_json(&changes),
+            }),
+        ),
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+    }
+}
+
+/// Three-way merge of `ours` and `theirs` against `base` (Extension 10):
+/// `{"ok" => true, "conflicts" => [...], "text" => "...", "document" => {...}}`
+/// or diagnostics, with an optional policy (`ours`, `theirs` or `both`).
+fn merge(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.len() < 3 || args.len() > 4 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 3..4)",
+                args.len()
+            ),
+        ));
+    }
+    let base: String = String::try_convert(args[0])?;
+    let ours: String = String::try_convert(args[1])?;
+    let theirs: String = String::try_convert(args[2])?;
+    let policy = if args.len() == 4 && !args[3].is_nil() {
+        let name = string_arg(args[3])?;
+        match name.trim() {
+            "" => None,
+            "ours" => Some(MergePolicy::Ours),
+            "theirs" => Some(MergePolicy::Theirs),
+            "both" => Some(MergePolicy::Both),
+            other => {
+                return error_hash(
+                    ruby,
+                    &format!("unknown merge policy `{other}` (expected ours, theirs or both)"),
+                )
+            }
+        }
+    } else {
+        None
+    };
+    let base_document = match parse_document(&base) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let ours_document = match parse_document(&ours) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let theirs_document = match parse_document(&theirs) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    for side in [&ours_document, &theirs_document] {
+        if let Err(diagnostics) = selagraph::change::diff(&base_document, side) {
+            return diagnostics_result(ruby, &diagnostics);
+        }
+    }
+    let result = selagraph::change::merge(&base_document, &ours_document, &theirs_document, policy);
+    let conflicts: Vec<Json> = result.conflicts.iter().map(conflict_json).collect();
+    let unresolved: Vec<&selagraph::change::Conflict> = result
+        .conflicts
+        .iter()
+        .filter(|conflict| conflict.resolution.is_none())
+        .collect();
+    if !unresolved.is_empty() {
+        let diagnostics: Vec<Diagnostic> = unresolved
+            .iter()
+            .map(|conflict| Diagnostic {
+                code: "SG-Diff-002".to_string(),
+                path: conflict.target.clone(),
+                slot: conflict.slot.clone(),
+                value: Some(conflict.id.clone()),
+                message: format!(
+                    "the merge conflict `{}` at `{}` is unresolved: ours {}, theirs {}",
+                    conflict.id,
+                    conflict.target,
+                    selagraph::change::value_json(&conflict.ours),
+                    selagraph::change::value_json(&conflict.theirs)
+                ),
+                span: None,
+            })
+            .collect();
+        let unresolved_json = Json::Array(unresolved.iter().map(|c| conflict_json(c)).collect());
+        return json_to_ruby(
+            ruby,
+            &json!({
+                "ok": false,
+                "diagnostics": diagnostics_array(&diagnostics),
+                "conflicts": unresolved_json,
+            }),
+        );
+    }
+    let canonical = selagraph::canonical::canonical(&result.document);
+    let document: Json = serde_json::from_str(&canonical).unwrap_or(Json::Null);
+    json_to_ruby(
+        ruby,
+        &json!({
+            "ok": true,
+            "conflicts": conflicts,
+            "text": selagraph::projections::to_text(&result.document),
+            "document": document,
+        }),
+    )
+}
+
+/// List the review annotations of `source`, with the semantic diff from the
+/// optional `base` to `source` (Extension 10).
+fn review(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 1..2)",
+                args.len()
+            ),
+        ));
+    }
+    let source = string_arg(args[0])?;
+    let base = if args.len() == 2 && !args[1].is_nil() {
+        Some(string_arg(args[1])?)
+    } else {
+        None
+    };
+    let reviewed = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let annotations = selagraph::change::review_annotations(&reviewed);
+    let reviews = reviews_json(&annotations);
+    let mut result = JsonMap::new();
+    if let Some(baseline_text) = base {
+        let baseline = match parse_document(&baseline_text) {
+            Ok(document) => document,
+            Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+        };
+        match selagraph::change::diff(&baseline, &reviewed) {
+            Ok(changes) => {
+                result.insert("equal".to_string(), Json::Bool(changes.is_empty()));
+                result.insert("diff".to_string(), changes_json(&changes));
+            }
+            Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+        }
+    }
+    let diagnostics = selagraph::change::validate_review_annotations(&reviewed);
+    result.insert("ok".to_string(), Json::Bool(diagnostics.is_empty()));
+    result.insert("reviews".to_string(), reviews);
+    if !diagnostics.is_empty() {
+        result.insert("diagnostics".to_string(), diagnostics_array(&diagnostics));
+    }
+    json_to_ruby(ruby, &Json::Object(result))
+}
+
+/// Convert a document between surfaces (Extension 2): the engine's `convert`
+/// verb.
+fn convert(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.len() < 2 || args.len() > 3 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 2..3)",
+                args.len()
+            ),
+        ));
+    }
+    let source: String = String::try_convert(args[0])?;
+    let from_name = string_arg(args[1])?;
+    let Some(from) = selagraph::interop::Surface::parse_name(&from_name) else {
+        return error_hash(
+            ruby,
+            &format!(
+                "unknown surface `{from_name}` (expected sel, asciidoc, markdown or pandoc-json)"
+            ),
+        );
+    };
+    let to = if args.len() < 3 || args[2].is_nil() {
+        selagraph::interop::Surface::Sel
+    } else {
+        let to_name = string_arg(args[2])?;
+        if to_name.trim().is_empty() {
+            selagraph::interop::Surface::Sel
+        } else {
+            match selagraph::interop::Surface::parse_name(&to_name) {
+                Some(surface) => surface,
+                None => {
+                    return error_hash(
+                        ruby,
+                        &format!(
+                            "unknown surface `{to_name}` (expected sel, asciidoc, markdown or pandoc-json)"
+                        ),
+                    )
+                }
+            }
+        }
+    };
+    match selagraph::interop::convert_with_base(&source, from, to, Some(Path::new(WORKING_BASE))) {
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+        Ok(output) => {
+            let losses: Json = Json::Array(
+                output
+                    .losses
+                    .iter()
+                    .map(|loss| json!({"path": loss.path, "reason": loss.reason}))
+                    .collect(),
+            );
+            json_to_ruby(
+                ruby,
+                &json!({
+                    "ok": true,
+                    "text": output.text,
+                    "losses": losses,
+                    "diagnostics": diagnostics_array(&output.diagnostics),
+                }),
+            )
+        }
+    }
+}
+
+/// Render a document to a projection target with the options of the CLI's
+/// `selagraph render` verb.
+fn render(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.len() < 2 || args.len() > 3 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 2..3)",
+                args.len()
+            ),
+        ));
+    }
+    let source: String = String::try_convert(args[0])?;
+    let target = string_arg(args[1])?;
+    let options = options_input(ruby, args.get(2).copied())?;
+    let render = match parse_render_options(options) {
+        Ok(render) => render,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    if render.stream && render.source_map {
+        return error_hash(
+            ruby,
+            "the render option `stream` cannot be combined with `source_map`",
+        );
+    }
+    let locale = render.locale.as_deref();
+    let document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+    };
+    let evaluated = match selagraph::eval::evaluate(&document) {
+        Ok(evaluated) => evaluated,
+        Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+    };
+    let viewed = if render.security.explicit {
+        let view = render
+            .security
+            .view
+            .unwrap_or(selagraph::security::View::Protected);
+        match selagraph::security::materialize_view(&evaluated, view, &render.security.options) {
+            Ok(viewed) => viewed,
+            Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+        }
+    } else {
+        evaluated
+    };
+    let losses = match selagraph::projections::loss_report(&viewed, &target) {
+        Ok(losses) => losses,
+        Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+    };
+    let options = ProjectOptions {
+        html: HtmlOptions {
+            theme: render.theme,
+            highlight: render.highlight,
+        },
+    };
+    let mut result = JsonMap::new();
+    result.insert("ok".to_string(), Json::Bool(true));
+    result.insert(
+        "losses".to_string(),
+        Json::Array(
+            losses
+                .iter()
+                .map(|loss| json!({"path": loss.path, "reason": loss.reason}))
+                .collect(),
+        ),
+    );
+    if render.stream {
+        let stream =
+            match selagraph::projections::project_stream_with_options(&viewed, &target, &options) {
+                Ok(stream) => stream,
+                Err(diagnostics) => {
+                    return diagnostics_result_with_locale(ruby, locale, &diagnostics)
+                }
+            };
+        let mut output = String::new();
+        let mut chunks = Vec::new();
+        for event in stream {
+            let (kind, span) = match &event {
+                selagraph::projections::StreamEvent::Start(_) => ("start", None),
+                selagraph::projections::StreamEvent::Node(chunk) => ("node", chunk.span.as_ref()),
+                selagraph::projections::StreamEvent::End(_) => ("end", None),
+            };
+            output.push_str(event.chunk());
+            chunks.push(json!({
+                "event": kind,
+                "path": event.path(),
+                "span": span.map(span_json),
+                "chunk": event.chunk(),
+            }));
+        }
+        result.insert("output".to_string(), Json::String(output));
+        result.insert("chunks".to_string(), Json::Array(chunks));
+    } else if render.source_map {
+        let (bytes, map) = match selagraph::projections::project_with_options_and_map(
+            &viewed, &target, &options,
+        ) {
+            Ok(projected) => projected,
+            Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+        };
+        let map_value: Json = serde_json::from_str(&map.to_json()).unwrap_or(Json::Null);
+        insert_output(&mut result, &bytes);
+        result.insert("source_map".to_string(), map_value);
+    } else {
+        let bytes = match selagraph::projections::project_with_options(&viewed, &target, &options) {
+            Ok(bytes) => bytes,
+            Err(diagnostics) => return diagnostics_result_with_locale(ruby, locale, &diagnostics),
+        };
+        insert_output(&mut result, &bytes);
+    }
+    json_to_ruby(ruby, &Json::Object(result))
+}
+
+/// Protect a document (Extension 7): classify its nodes, encrypt protected
+/// content, mute muted content and sign chain anchors.
+fn protect(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 1..2)",
+                args.len()
+            ),
+        ));
+    }
+    let source: String = String::try_convert(args[0])?;
+    let options = options_input(ruby, args.get(1).copied())?;
+    let object = match options_object(options, "protect") {
+        Ok(object) => object,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    let parsed = match security_options(&object, "protect", false, true) {
+        Ok(parsed) => parsed,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    let target = match object.get("target") {
+        Some(Json::String(target)) => target.clone(),
+        Some(other) => {
+            return error_hash(
+                ruby,
+                &format!(
+                    "the protect option `target` must be a string, got {}",
+                    json_kind(other)
+                ),
+            )
+        }
+        None => "json".to_string(),
+    };
+    let document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let evaluated = match selagraph::eval::evaluate(&document) {
+        Ok(evaluated) => evaluated,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let protected = match selagraph::security::protect(&evaluated, &parsed.options) {
+        Ok(protected) => protected,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let bytes = match selagraph::projections::project(&protected.document, &target) {
+        Ok(bytes) => bytes,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let classifications: JsonMap<String, Json> = protected
+        .classifications
+        .iter()
+        .map(|(path, level)| (path.clone(), Json::String(level.as_str().to_string())))
+        .collect();
+    let anchors: Json = Json::Array(
+        protected
+            .anchors
+            .iter()
+            .map(|anchor| {
+                json!({
+                    "id": anchor.id,
+                    "path": anchor.path,
+                    "ok": anchor.ok,
+                    "reason": anchor.reason,
+                })
+            })
+            .collect(),
+    );
+    let muted: JsonMap<String, Json> = protected
+        .muted
+        .iter()
+        .map(|(path, address)| (path.clone(), Json::String(address.clone())))
+        .collect();
+    let mut result = JsonMap::new();
+    result.insert("ok".to_string(), Json::Bool(true));
+    result.insert("target".to_string(), Json::String(target));
+    insert_output(&mut result, &bytes);
+    result.insert("classifications".to_string(), Json::Object(classifications));
+    result.insert("anchors".to_string(), anchors);
+    result.insert("muted".to_string(), Json::Object(muted));
+    result.insert(
+        "protected".to_string(),
+        Json::Array(
+            protected
+                .protected
+                .iter()
+                .cloned()
+                .map(Json::String)
+                .collect(),
+        ),
+    );
+    json_to_ruby(ruby, &Json::Object(result))
+}
+
+/// Verify the chain anchors of a document (Extension 7).
+fn verify_chain(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 1..2)",
+                args.len()
+            ),
+        ));
+    }
+    let source: String = String::try_convert(args[0])?;
+    let options = options_input(ruby, args.get(1).copied())?;
+    let object = match options_object(options, "verify_chain") {
+        Ok(object) => object,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    let parsed = match security_options(&object, "verify_chain", false, false) {
+        Ok(parsed) => parsed,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    let document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let evaluated = match selagraph::eval::evaluate(&document) {
+        Ok(evaluated) => evaluated,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    match selagraph::security::verify_chain(&evaluated, &parsed.options) {
+        Ok(statuses) => {
+            let anchors: Json = Json::Array(
+                statuses
+                    .iter()
+                    .map(|status| {
+                        json!({
+                            "id": status.id,
+                            "path": status.path,
+                            "ok": status.ok,
+                            "reason": status.reason,
+                        })
+                    })
+                    .collect(),
+            );
+            json_to_ruby(ruby, &json!({"ok": true, "anchors": anchors}))
+        }
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+    }
+}
+
+/// Resolve the model imports of a document into the lockfile text the CLI
+/// `selagraph lock` verb would write, without writing a file.
+fn lock(ruby: &Ruby, source: String) -> Result<Value, Error> {
+    let document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let base = Path::new(WORKING_BASE);
+    let mut diagnostics = Vec::new();
+    let existing = selagraph::registry::read_lockfile_for(Some(base), &mut diagnostics);
+    if !diagnostics.is_empty() {
+        return diagnostics_result(ruby, &diagnostics);
+    }
+    let entries = match selagraph::registry::resolve_lock_entries(Some(base), &document, &existing)
+    {
+        Ok(entries) => entries,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let lock_path = selagraph::registry::lockfile_path(base);
+    let lock = match selagraph::registry::lockfile_text(&lock_path, &entries) {
+        Ok(text) => text,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let entry_json: JsonMap<String, Json> = entries
+        .iter()
+        .map(|(module, entry)| {
+            (
+                module.clone(),
+                json!({
+                    "version": entry.version,
+                    "location": entry.location,
+                    "checksum": entry.checksum,
+                }),
+            )
+        })
+        .collect();
+    json_to_ruby(
+        ruby,
+        &json!({
+            "ok": true,
+            "lock": lock,
+            "entries": Json::Object(entry_json),
+        }),
+    )
+}
+
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Selagraph")?;
@@ -499,5 +1631,13 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     module.define_singleton_method("install_files", function!(install_files, 1))?;
     module.define_singleton_method("test", function!(test, 1))?;
     module.define_singleton_method("test_files", function!(test_files, 1))?;
+    module.define_singleton_method("diff", function!(diff, 2))?;
+    module.define_singleton_method("merge", function!(merge, -1))?;
+    module.define_singleton_method("review", function!(review, -1))?;
+    module.define_singleton_method("convert", function!(convert, -1))?;
+    module.define_singleton_method("render", function!(render, -1))?;
+    module.define_singleton_method("protect", function!(protect, -1))?;
+    module.define_singleton_method("verify_chain", function!(verify_chain, -1))?;
+    module.define_singleton_method("lock", function!(lock, 1))?;
     Ok(())
 }
