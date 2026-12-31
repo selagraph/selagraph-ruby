@@ -10,13 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check out the engine testsuite
+      - name: Check out the engine at selagraph-v0.0.16
         uses: actions/checkout@v4
         with:
           repository: selagraph/selagraph-rs
+          ref: selagraph-v0.0.16
           path: .selagraph-rs
           submodules: recursive
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Set up the enprot native stack
+        uses: ./.github/actions/setup-enprot-stack
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"

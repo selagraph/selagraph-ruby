@@ -1,0 +1,46 @@
+# Set up the native C stack the selagraph engine's enprot dependency links,
+# and cache it. Mirrors selagraph-rs's .github/actions/setup-enprot-stack:
+# prepare-botan-src.sh unpacks the Botan pin from the engine's Cargo.lock and
+# wraps configure.py for a minimized amalgamated build; install-botan.sh
+# builds that minimal Botan 3 statically into target/ci-stack for botan-sys's
+# pkg-config probe and exports PKG_CONFIG_PATH through GITHUB_ENV.
+#
+# The engine checkout at .selagraph-rs must exist before this action runs; it
+# supplies scripts/ci and the engine Cargo.lock. The extension itself still
+# resolves the selagraph crate from crates.io through Cargo.toml/Cargo.lock.
+
+name: Setup enprot native stack
+description: Build and cache Botan 3 for the selagraph engine's native stack
+
+runs:
+  using: composite
+  steps:
+    - name: Toolchain fingerprint
+      id: tc
+      shell: bash
+      run: |
+        cxx_version="$( (c++ --version 2>/dev/null || clang++ --version 2>/dev/null || g++ --version 2>/dev/null) | head -n 1)"
+        echo "fingerprint=$(printf '%s' "$cxx_version" | tr -c 'A-Za-z0-9.' '_')" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Botan prefix
+      uses: actions/cache@v4
+      with:
+        path: .selagraph-rs/target/ci-stack
+        key: botan-static-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.16-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
+
+    - name: Cache rnp-src build artifacts
+      uses: actions/cache@v4
+      with:
+        path: |
+          tmp/*/selagraph_native/*/target/rnp-src-botan-cache
+          tmp/*/selagraph_native/*/target/debug/build/rnp-sys-*/out
+          tmp/*/selagraph_native/*/target/release/build/rnp-sys-*/out
+        key: rnp-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.fingerprint }}-selagraph-v0.0.16-${{ hashFiles('ext/selagraph_native/Cargo.lock') }}
+
+    - name: Prepare minimal Botan source
+      shell: bash
+      run: bash .selagraph-rs/scripts/ci/prepare-botan-src.sh
+
+    - name: Install Botan
+      shell: bash
+      run: bash .selagraph-rs/scripts/ci/install-botan.sh
