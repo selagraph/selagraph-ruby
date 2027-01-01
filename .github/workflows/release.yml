@@ -83,6 +83,10 @@ jobs:
     needs: test
     runs-on: ${{ matrix.os }}
     environment: rubygems
+    env:
+      # The macOS platform gems serve macOS 11 and later, the same floor as
+      # the selagraph-py wheels; set it before Botan and librnp are built.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     strategy:
       fail-fast: false
       matrix:
@@ -115,13 +119,7 @@ jobs:
           ruby-version: "3.4"
           bundler-cache: true
       - name: Compile the native extension
-        run: |
-          if [ "$(uname -s)" = "Darwin" ]; then
-            # The macOS platform gems serve macOS 11 and later, the same floor
-            # as the selagraph-py wheels.
-            export MACOSX_DEPLOYMENT_TARGET=11.0
-          fi
-          bundle exec rake compile
+        run: bundle exec rake compile
       - name: Build the platform gem with the prebuilt extension
         env:
           SELAGRAPH_GEM_PLATFORM: ${{ matrix.platform }}
