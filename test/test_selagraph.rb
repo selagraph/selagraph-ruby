@@ -356,7 +356,15 @@ class SelagraphRuntimeTest < Minitest::Test
       annotation.reference annotation.registry annotation.section annotation.text
       annotation.text-block cham.annotation cham.annotation-section cham.book cham.frontmatter
       cham.marker cham.part cham.piece cham.reference cham.registry cham.subordinate cham.text-block
-      rice.definition rice.note rice.sample
+      diagram.diagram diagram.edge diagram.node gml.feature gml.geometry matrix.symbol
+      primmel.conformance-test primmel.evidence primmel.form primmel.limit primmel.passport
+      primmel.process primmel.profile primmel.requirement primmel.state-machine primmel.subject
+      primmel.verdict raster.image rice.definition rice.note rice.sample selm.annotation
+      selm.assertion selm.class selm.config selm.config-option selm.content-model selm.data
+      selm.evaluation selm.function selm.meta selm.meta-slot selm.node selm.param selm.profile
+      selm.profile-block selm.projection selm.region selm.rule selm.security selm.shorthand
+      selm.slot selm.surface selm.surface-member selm.template selm.view vector.graphic
+      vector.path vector.shape visual.value
     ]
     assert_equal({"ok" => true, "types" => builtin_types}, Selagraph.types)
     assert_equal Selagraph.types, Selagraph.types(nil)
