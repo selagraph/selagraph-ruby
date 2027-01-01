@@ -9,19 +9,37 @@ crate. No rule of the language is implemented here.
 
 ## Installation
 
-The source gem builds the extension with cargo at install time (it needs a
-Rust toolchain and depends on the `selagraph` engine crate from crates.io):
+Precompiled platform gems carry the magnus native extension (and with it the
+engine crate), so installing them needs no Rust toolchain, compiler or
+Botan/librnp stack:
+
+| Platform | Gem platform |
+|---|---|
+| Linux x86_64 | `x86_64-linux` |
+| Linux aarch64 | `aarch64-linux` |
+| macOS x86_64 | `x86_64-darwin` |
+| macOS arm64 | `arm64-darwin` |
 
 ```sh
 gem install selagraph
+# or select a platform explicitly
+gem install selagraph --platform arm64-darwin
 ```
 
-A platform gem (`x86_64-linux` today) ships the precompiled extension and
-needs no Rust toolchain or engine build at install:
+Where no platform gem matches, `gem install selagraph` falls back to the
+source gem and compiles the extension with cargo at install time. The source
+gem needs:
 
-```sh
-gem install selagraph --platform x86_64-linux
-```
+- a Rust toolchain (Rust 1.89 or later, the `selagraph` crate's MSRV);
+- a C/C++ toolchain (`gcc`/`clang`, `make`), `cmake`, `python3`, `git` and
+  `pkg-config`;
+- Botan 3, discoverable through pkg-config as `botan-3` (for example
+  `brew install botan pkgconf` on macOS, or a distribution `botan-3`
+  development package such as `libbotan-3-dev` on Debian/Ubuntu or
+  `botan3-devel` on Fedora).
+
+The engine's `vendored-rnp` build compiles `librnp` and its own Botan from
+source during the build; a system `librnp` package is not required.
 
 ## Usage
 
@@ -37,8 +55,8 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
 - `Selagraph.version` — the version of the engine (`selagraph` crate).
 - `Selagraph.parse(source)` — parse a document: `{"ok" => true}` or
   `{"ok" => false, "diagnostics" => [...]}`. A diagnostic is a Hash with
-  `code`, `path`, `message`, and `slot`/`value` where the engine names them
-  (the stable codes of R3).
+  `code`, `path`, `message`, and `slot`, `value`, `constraint`/`suggestion`
+  where the engine names them (the stable codes of R3).
 - `Selagraph.parse_json(source)` — parse a document and return its model
   graph: `{"ok" => true, "graph" => {...}}` or diagnostics.
 - `Selagraph.check(source)` — read a document and evaluate its assertions:
@@ -109,15 +127,22 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
   report `SG-Diff-003`.
 - `Selagraph.convert(source, from_surface, to_surface = nil)` — convert a
   document between surfaces (Extension 2). Surface names are `sel`,
-  `asciidoc` (`adoc`), `markdown` (`md`) and `pandoc-json` (`pandoc`);
-  `to_surface` defaults to `sel`: `{"ok" => true, "text" => "...", "losses"
-  => [{path, reason}], "diagnostics" => [...]}` or diagnostics. An unknown
+  `asciidoc` (`adoc`), `markdown` (`md`), `rst`, `cham`, `pandoc-json`
+  (`pandoc`), `niso-sts`, `jats`, `dita`, `s1000d`, `iirds`, `aas-json`
+  (`aas`), `linkml`, `shacl`, `owl` (`turtle`) and `xliff`; `to_surface`
+  defaults to `sel`: `{"ok" => true, "text" => "...", "losses" =>
+  [{path, reason}], "diagnostics" => [...]}` or diagnostics. An unknown
   surface returns `{"ok" => false, "error" => "..."}`.
 - `Selagraph.render(source, target, options = nil)` — render a document to a
-  projection target with the options of the CLI `render` verb: `theme`
-  (`default`, `light`, `dark`, `print`), `highlight`, `stream`, `source_map`,
-  `locale`, and the security view options `view` (`full`, `protected`,
-  `sanitized`), `holder`, `capabilities`, `keys` and `now`. Returns
+  projection target with the options of the CLI `render` verb: targets are
+  the engine targets (`json`, `yaml`, `xml`, `csv`, `text`, `jsonld`, `html`,
+  `pdf`, `svg`, `epub`, `toml`, `lml`, `urn`, `rdf`, `mathml`, `latex`,
+  `omml`, `openmath`, `cml`, `skos`, `rxl`, `niso-sts`, `jats`, `dita`,
+  `s1000d`, `iirds`, `aas-json`, `linkml`, `shacl`, `owl`, `xliff`, ...).
+  Options are `theme` (`default`, `light`, `dark`, `print`), `highlight`,
+  `stream`, `source_map`, `locale`, and the security view options `view`
+  (`full`, `protected`, `sanitized`), `holder`, `capabilities`, `keys` and
+  `now`. Returns
   `{"ok" => true, "output" => "...", "losses" => [...]}`, with `chunks` when
   `stream` is set or `source_map` when `source_map` is set (binary output
   carries `output_hex`), or diagnostics. Unknown or malformed options return
@@ -135,11 +160,43 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
 - `Selagraph.lock(source)` — resolve the model imports of a document into the
   lockfile text without writing a file: `{"ok" => true, "lock" => "<yaml>",
   "entries" => {module => {version, location, checksum}}}` or diagnostics.
+- `Selagraph.import_lml(source)` — parse canonical LML 1.0 text and return
+  its canonical interchange report: `{"ok" => true, "canonical" => "...",
+  "is_canonical" => true|false, "fixed_point" => true|false, "coverage" =>
+  {...}, "requires" => [...], "namespaces" => [...], "diagnostics" => [...]}`
+  or `{"ok" => false, "diagnostics" => [...]}` when the text does not parse.
+- `Selagraph.export_lml(source)` — export a Selagraph document to canonical
+  LML text: `{"ok" => true, "output" => "...", "fixed_point" => true|false}`
+  or diagnostics.
+- `Selagraph.lml_round_trip(source)` — verify a canonical LML load, dump and
+  load round trip: `{"ok" => true, "canonical" => "...", "fixed_point" =>
+  true|false, "graph_preserved" => true|false}` or diagnostics.
+- `Selagraph.profile_info(name)` — inspect a built-in canonical LML profile
+  (`selm` or `primmel`): `{"ok" => true, "profile" => {...}, "manifest_lml"
+  => "...", "model_lml" => "...", "capabilities" => {...}, "diagnostics" =>
+  []}` or `{"ok" => false, "diagnostics" => [...]}` with `SG-Profile-003` for
+  an unknown profile.
+- `Selagraph.profile_validate(source)` — validate a canonical LML profile
+  manifest or profile-aware canonical LML document: the JSON validation report
+  (`{"ok" => true|false, "manifest"|"profile" => {...}, "diagnostics" =>
+  [...]}`) or diagnostics.
+- `Selagraph.evaluator_check(source, options = nil)` — delegate `check`,
+  `coverage`, `verdict` or `evaluation` to the external Primmel evaluator.
+  `options` accepts `query` (default `check`), `provider` (default `primmel`;
+  `external:primmel` is accepted), `subject` and `roots` (root directories
+  for path confinement). Returns the structured evaluator outcome
+  `{"ok" => ..., "status" => "ok"|"degraded"|"error", "provider" => "...",
+  "query" => "...", "results" => ..., "diagnostics" => [...], "provenance" =>
+  {...}}`, including the explicit degraded diagnostic `SG-Evaluator-001`
+  when the evaluator is unavailable and `SG-Evaluator-002` for an unknown
+  query; no verdict is fabricated. Unknown or malformed options return
+  `{"ok" => false, "error" => "..."}`.
 
-The option arguments of `evaluate`, `render`, `protect` and `verify_chain`
-are Ruby Hashes (symbol or string keys; values nil, boolean, number, string,
-symbol, array or Hash) or their JSON text. Unknown options and malformed
-values return `{"ok" => false, "error" => "..."}` as the C ABI does.
+The option arguments of `evaluate`, `render`, `protect`, `verify_chain` and
+`evaluator_check` are Ruby Hashes (symbol or string keys; values nil, boolean,
+number, string, symbol, array or Hash) or their JSON text. Unknown options
+and malformed values return `{"ok" => false, "error" => "..."}` as the C ABI
+does.
 
 `use <module> from "<path>"` resolves relative model imports against the
 process working directory, matching the C ABI (`WORKING_BASE = ""`); install
@@ -155,8 +212,14 @@ SELAGRAPH_SUITE=../selagraph-rs/testsuite ruby -Ilib test/test_selagraph.rb
 
 `rake compile` builds `ext/selagraph_native` (magnus + rb_sys + cargo) and
 installs the compiled extension as `lib/selagraph_native.bundle` (`.so` on
-Linux). The engine crate carries its native prerequisites (a C/C++ toolchain,
-`cmake`, `python3`, `git`, `pkg-config` and Botan 3); see the
+Linux). Building against the engine crate needs the same native prerequisites
+as a source-gem install: Rust 1.89+, a C/C++ toolchain (`gcc`/`clang`,
+`make`), `cmake`, `python3`, `git`, `pkg-config` and Botan 3 (pkg-config
+module `botan-3`); `vendored-rnp` compiles `librnp` and its own Botan from
+source during the build. CI builds the pinned minimal Botan through
+`.github/actions/setup-enprot-stack` (the engine's
+`scripts/ci/prepare-botan-src.sh` and `install-botan.sh`). See
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
 [selagraph-rs README](https://github.com/selagraph/selagraph-rs#native-prerequisites-enprot)
 for the setup. The specification is the Core and Extension series at
 [selagraph.org/docs](https://www.selagraph.org/docs/); the conformance suite is

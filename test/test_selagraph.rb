@@ -1,6 +1,6 @@
 require "minitest/autorun"
 require "tmpdir"
-require_relative "../lib/selagraph"
+require "selagraph"
 
 class SelagraphRuntimeTest < Minitest::Test
   MODEL = <<~LML
@@ -182,6 +182,19 @@ class SelagraphRuntimeTest < Minitest::Test
     unsupported = Selagraph.convert(source, :sel, "pandoc-json")
     refute unsupported["ok"]
     assert_equal "SG-Unresolved-006", unsupported["diagnostics"].first["code"]
+
+    xliff = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xliff xmlns=\"urn:oasis:names:tc:xliff:document:2.0\" version=\"2.2\" srcLang=\"en\"><file id=\"f1\"><unit id=\"u1\" name=\"title\"><segment><source>Rice</source><target>米</target></segment></unit></file></xliff>\n"
+    imported = Selagraph.convert(xliff, "xliff")
+    assert imported["ok"], imported.inspect
+    assert_includes imported["text"], "type: xliff.document"
+    assert_includes imported["text"], "type: xliff.unit"
+    assert_equal [], imported["losses"]
+
+    exported = Selagraph.convert(imported["text"], "sel", "xliff")
+    assert exported["ok"], exported.inspect
+    assert_includes exported["text"], "<xliff "
+    assert_includes exported["text"], "<target>米</target>"
+    assert_equal [], exported["losses"]
   end
 
   def test_render_serves_options_stream_and_source_map
@@ -232,6 +245,11 @@ class SelagraphRuntimeTest < Minitest::Test
     refute localized["ok"]
     assert_equal "SG-Lex-002", localized["diagnostics"].first["code"]
     refute_equal english["diagnostics"].first["message"], localized["diagnostics"].first["message"]
+
+    jats = Selagraph.render("~~ Scope\ntype: iso-standard.section.scope\n\nBody.\n", "jats")
+    assert jats["ok"], jats.inspect
+    assert_includes jats["output"], "<article "
+    assert_kind_of Array, jats["losses"]
   end
 
   def test_protect_and_verify_chain_use_security_options
@@ -356,7 +374,15 @@ class SelagraphRuntimeTest < Minitest::Test
       annotation.reference annotation.registry annotation.section annotation.text
       annotation.text-block cham.annotation cham.annotation-section cham.book cham.frontmatter
       cham.marker cham.part cham.piece cham.reference cham.registry cham.subordinate cham.text-block
-      rice.definition rice.note rice.sample
+      diagram.diagram diagram.edge diagram.node gml.feature gml.geometry matrix.symbol
+      primmel.conformance-test primmel.evidence primmel.form primmel.limit primmel.passport
+      primmel.process primmel.profile primmel.requirement primmel.state-machine primmel.subject
+      primmel.verdict raster.image rice.definition rice.note rice.sample selm.annotation
+      selm.assertion selm.class selm.config selm.config-option selm.content-model selm.data
+      selm.evaluation selm.function selm.meta selm.meta-slot selm.node selm.param selm.profile
+      selm.profile-block selm.projection selm.region selm.rule selm.security selm.shorthand
+      selm.slot selm.surface selm.surface-member selm.template selm.view vector.graphic
+      vector.path vector.shape visual.value
     ]
     assert_equal({"ok" => true, "types" => builtin_types}, Selagraph.types)
     assert_equal Selagraph.types, Selagraph.types(nil)
@@ -439,6 +465,114 @@ class SelagraphRuntimeTest < Minitest::Test
         assert_equal({"ok" => true, "diagnostics" => []}, Selagraph.diagnostics(MODEL_SOURCE))
       end
     end
+  end
+
+  def test_canonical_lml_import_export_and_round_trip
+    lml = <<~LML
+      lml "1.0"
+
+      class Sample {
+        attribute name, String
+      }
+    LML
+    imported = Selagraph.import_lml(lml)
+    assert imported["ok"], imported.inspect
+    assert_equal true, imported["fixed_point"]
+    assert_includes imported["canonical"], "class Sample"
+    assert_equal [], imported["diagnostics"]
+    assert_kind_of Hash, imported["coverage"]
+
+    round_trip = Selagraph.lml_round_trip(lml)
+    assert round_trip["ok"], round_trip.inspect
+    assert_equal true, round_trip["fixed_point"]
+    assert_equal true, round_trip["graph_preserved"]
+    assert_includes round_trip["canonical"], "class Sample"
+
+    exported = Selagraph.export_lml("~~ Scope\ntype: iso-standard.section.scope\n")
+    assert exported["ok"], exported.inspect
+    assert_equal true, exported["fixed_point"]
+    assert_includes exported["output"], "iso-standard.section.scope"
+
+    bad = Selagraph.import_lml("lml \"1.0\"\n\nclass {\n")
+    refute bad["ok"]
+    refute_empty bad["diagnostics"]
+
+    bad_export = Selagraph.export_lml("{\ntype: note\n")
+    refute bad_export["ok"]
+    assert_equal "SG-Lex-002", bad_export["diagnostics"].first["code"]
+  end
+
+  def test_profile_info_and_validate
+    info = Selagraph.profile_info("selm")
+    assert info["ok"], info.inspect
+    assert_equal "selm", info["profile"]["namespace"]
+    assert_includes info["manifest_lml"], "Profile"
+    assert_includes info["model_lml"], "class Region"
+    assert_kind_of Hash, info["capabilities"]
+    assert_equal [], info["diagnostics"]
+
+    primmel = Selagraph.profile_info("primmel")
+    assert primmel["ok"], primmel.inspect
+    assert_equal "primmel", primmel["profile"]["namespace"]
+
+    missing = Selagraph.profile_info("nope")
+    refute missing["ok"]
+    assert_equal "SG-Profile-003", missing["diagnostics"].first["code"]
+    assert_equal "nope", missing["diagnostics"].first["value"]
+
+    manifest = <<~LML
+      lml "1.0"
+
+      selm::Profile {
+        name = "selm"
+        version = "1.0"
+        namespace = "selm"
+        uri = "https://www.selagraph.org/ns/selm#"
+        evaluator = "selagraph"
+        constructs = ["region"]
+      }
+    LML
+    valid = Selagraph.profile_validate(manifest)
+    assert valid["ok"], valid.inspect
+    assert_equal "selm", valid["manifest"]["namespace"]
+
+    invalid = Selagraph.profile_validate("lml \"1.0\"\n\nselm::Profile {\n  name = \"selm\"\n}\n")
+    refute invalid["ok"]
+    refute_empty invalid["diagnostics"]
+  end
+
+  def test_evaluator_check_delegates_and_reports_degraded
+    source = "lml \"1.0\"\n\nprimmel::Requirement \"r1\" {\n  title = \"x\"\n}\n"
+    degraded = Selagraph.evaluator_check(
+      source, {"query" => "check", "provider" => "external:unconfigured"}
+    )
+    refute degraded["ok"]
+    assert_equal "degraded", degraded["status"]
+    assert_equal "check", degraded["query"]
+    assert_equal "external:unconfigured", degraded["provider"]
+    assert_nil degraded["results"]
+    assert_equal "SG-Evaluator-001", degraded["diagnostics"].first["code"]
+    assert_kind_of Hash, degraded["provenance"]
+
+    defaults = Selagraph.evaluator_check(source)
+    assert_equal "primmel", defaults["provider"]
+    assert_equal "check", defaults["query"]
+    assert_kind_of String, defaults["status"]
+    assert_equal defaults, Selagraph.evaluator_check(source, {query: "check", provider: "primmel"})
+
+    unknown = Selagraph.evaluator_check(source, {"query" => "nope"})
+    refute unknown["ok"]
+    assert_equal "SG-Evaluator-002", unknown["diagnostics"].first["code"]
+    assert_equal "nope", unknown["diagnostics"].first["value"]
+    assert_equal "query", unknown["diagnostics"].first["slot"]
+
+    malformed = Selagraph.evaluator_check(source, "not json")
+    refute malformed["ok"]
+    assert_includes malformed["error"], "evaluator"
+
+    unknown_option = Selagraph.evaluator_check(source, {"nope" => true})
+    refute unknown_option["ok"]
+    assert_includes unknown_option["error"], "unknown evaluator option"
   end
 
   def test_the_conformance_suite_passes

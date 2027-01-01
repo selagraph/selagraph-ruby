@@ -79,7 +79,13 @@ fn diagnostic_value(ruby: &Ruby, diagnostic: &Diagnostic) -> Result<Value, Error
     if let Some(value) = diagnostic.value.as_deref() {
         hash.aset(ruby.str_new("value"), ruby.str_new(value))?;
     }
+    if let Some(constraint) = diagnostic.constraint.as_deref() {
+        hash.aset(ruby.str_new("constraint"), ruby.str_new(constraint))?;
+    }
     hash.aset(ruby.str_new("message"), ruby.str_new(&diagnostic.message))?;
+    if let Some(suggestion) = diagnostic.suggestion.as_deref() {
+        hash.aset(ruby.str_new("suggestion"), ruby.str_new(suggestion))?;
+    }
     Ok(hash.as_value())
 }
 
@@ -1262,7 +1268,8 @@ fn convert(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
         return error_hash(
             ruby,
             &format!(
-                "unknown surface `{from_name}` (expected sel, asciidoc, markdown or pandoc-json)"
+                "unknown surface `{from_name}` (expected {})",
+                selagraph::interop::Surface::names()
             ),
         );
     };
@@ -1279,7 +1286,8 @@ fn convert(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
                     return error_hash(
                         ruby,
                         &format!(
-                            "unknown surface `{to_name}` (expected sel, asciidoc, markdown or pandoc-json)"
+                            "unknown surface `{to_name}` (expected {})",
+                            selagraph::interop::Surface::names()
                         ),
                     )
                 }
@@ -1614,6 +1622,186 @@ fn lock(ruby: &Ruby, source: String) -> Result<Value, Error> {
     )
 }
 
+/// Parse canonical LML 1.0 text and return its canonical interchange report.
+fn import_lml(ruby: &Ruby, source: String) -> Result<Value, Error> {
+    match selagraph::canonical_lml::CanonicalLml::parse(&source) {
+        Ok(parsed) => json_to_ruby(ruby, &parsed.report()),
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+    }
+}
+
+/// Export a Selagraph document to canonical LML text.
+fn export_lml(ruby: &Ruby, source: String) -> Result<Value, Error> {
+    let document = match parse_document(&source) {
+        Ok(document) => document,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let evaluated = match selagraph::eval::evaluate(&document) {
+        Ok(evaluated) => evaluated,
+        Err(diagnostics) => return diagnostics_result(ruby, &diagnostics),
+    };
+    let canonical = selagraph::canonical_lml::to_canonical_lml(&evaluated);
+    let fixed_point = selagraph::canonical_lml::fixed_point_of(&canonical);
+    let hash = ok_hash(ruby)?;
+    hash.aset(ruby.str_new("output"), ruby.str_new(&canonical))?;
+    hash.aset(ruby.str_new("fixed_point"), fixed_point)?;
+    Ok(hash.as_value())
+}
+
+/// Verify a canonical LML load, dump and load round trip.
+fn lml_round_trip(ruby: &Ruby, source: String) -> Result<Value, Error> {
+    match selagraph::canonical_lml::round_trip(&source) {
+        Ok(round_trip) => {
+            let hash = ok_hash(ruby)?;
+            hash.aset(
+                ruby.str_new("canonical"),
+                ruby.str_new(&round_trip.canonical),
+            )?;
+            hash.aset(ruby.str_new("fixed_point"), round_trip.fixed_point)?;
+            hash.aset(ruby.str_new("graph_preserved"), round_trip.graph_preserved)?;
+            Ok(hash.as_value())
+        }
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+    }
+}
+
+/// Inspect a built-in canonical LML profile (`selm` or `primmel`).
+fn profile_info(ruby: &Ruby, name: String) -> Result<Value, Error> {
+    match selagraph::profile::profile_info(&name) {
+        Some(info) => {
+            let mut object = match info {
+                Json::Object(object) => object,
+                _ => JsonMap::new(),
+            };
+            object.insert("ok".to_string(), Json::Bool(true));
+            object.insert("diagnostics".to_string(), Json::Array(Vec::new()));
+            json_to_ruby(ruby, &Json::Object(object))
+        }
+        None => {
+            let diagnostic = Diagnostic {
+                constraint: Some("canonical LML profile contract".to_string()),
+                suggestion: None,
+                code: "SG-Profile-003".to_string(),
+                path: "profile".to_string(),
+                slot: Some("name".to_string()),
+                value: Some(name.clone()),
+                message: format!("unknown profile `{name}` (expected selm or primmel)"),
+                span: None,
+            };
+            diagnostics_result(ruby, &[diagnostic])
+        }
+    }
+}
+
+/// Validate a canonical LML profile manifest or profile-aware document.
+fn profile_validate(ruby: &Ruby, source: String) -> Result<Value, Error> {
+    match selagraph::profile::validate_text(&source) {
+        Ok(report) => json_to_ruby(ruby, &report),
+        Err(diagnostics) => diagnostics_result(ruby, &diagnostics),
+    }
+}
+
+struct EvaluatorCallOptions {
+    query: String,
+    provider: String,
+    subject: Option<String>,
+    roots: Vec<PathBuf>,
+}
+
+fn parse_evaluator_call_options(
+    input: Option<OptionsInput>,
+) -> Result<EvaluatorCallOptions, String> {
+    let object = options_object(input, "evaluator")?;
+    check_options(
+        &object,
+        &["query", "provider", "subject", "roots"],
+        "evaluator",
+    )?;
+    let mut options = EvaluatorCallOptions {
+        query: "check".to_string(),
+        provider: selagraph::profile::PRIMMEL_EVALUATOR.to_string(),
+        subject: None,
+        roots: Vec::new(),
+    };
+    for (key, value) in &object {
+        match key.as_str() {
+            "query" => options.query = string_option(value, "evaluator", "query")?,
+            "provider" => options.provider = string_option(value, "evaluator", "provider")?,
+            "subject" => {
+                if !value.is_null() {
+                    options.subject = Some(string_option(value, "evaluator", "subject")?);
+                }
+            }
+            "roots" => {
+                let Json::Array(items) = value else {
+                    return Err(format!(
+                        "the evaluator option `roots` must be an array of root directories, got {}",
+                        json_kind(value)
+                    ));
+                };
+                for item in items {
+                    let Some(root) = item.as_str() else {
+                        return Err(format!(
+                            "the evaluator option `roots` must be an array of strings, got {} in the array",
+                            json_kind(item)
+                        ));
+                    };
+                    options.roots.push(PathBuf::from(root));
+                }
+            }
+            _ => unreachable!("the option keys were checked above"),
+        }
+    }
+    Ok(options)
+}
+
+/// Delegate check, coverage, verdict or evaluation to the external evaluator.
+fn evaluator_check(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(
+                "wrong number of arguments (given {}, expected 1..2)",
+                args.len()
+            ),
+        ));
+    }
+    let source: String = String::try_convert(args[0])?;
+    let input = options_input(ruby, args.get(1).copied())?;
+    let options = match parse_evaluator_call_options(input) {
+        Ok(options) => options,
+        Err(message) => return error_hash(ruby, &message),
+    };
+    let Some(query) = selagraph::evaluator::EvaluatorQuery::parse(&options.query) else {
+        let diagnostic = Diagnostic {
+            constraint: Some("evaluator protocol".to_string()),
+            suggestion: None,
+            code: "SG-Evaluator-002".to_string(),
+            path: "evaluator".to_string(),
+            slot: Some("query".to_string()),
+            value: Some(options.query.clone()),
+            message: format!("unknown evaluator query `{}`", options.query),
+            span: None,
+        };
+        return diagnostics_result(ruby, &[diagnostic]);
+    };
+    let adapter = selagraph::evaluator::EvaluatorAdapter {
+        provider: options.provider.clone(),
+        program: None,
+        roots: options.roots.clone(),
+        timeout: std::time::Duration::from_secs(selagraph::evaluator::EVALUATOR_TIMEOUT_SECS),
+    };
+    let outcome = adapter.invoke(&selagraph::evaluator::EvaluatorRequest {
+        provider: options.provider.clone(),
+        query: query.as_str().to_string(),
+        source,
+        subject: options.subject,
+        path: None,
+        roots: options.roots,
+    });
+    json_to_ruby(ruby, &outcome.to_json())
+}
+
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Selagraph")?;
@@ -1641,5 +1829,11 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     module.define_singleton_method("protect", function!(protect, -1))?;
     module.define_singleton_method("verify_chain", function!(verify_chain, -1))?;
     module.define_singleton_method("lock", function!(lock, 1))?;
+    module.define_singleton_method("import_lml", function!(import_lml, 1))?;
+    module.define_singleton_method("export_lml", function!(export_lml, 1))?;
+    module.define_singleton_method("lml_round_trip", function!(lml_round_trip, 1))?;
+    module.define_singleton_method("profile_info", function!(profile_info, 1))?;
+    module.define_singleton_method("profile_validate", function!(profile_validate, 1))?;
+    module.define_singleton_method("evaluator_check", function!(evaluator_check, -1))?;
     Ok(())
 }
