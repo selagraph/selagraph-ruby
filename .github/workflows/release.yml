@@ -9,9 +9,12 @@
 #             testsuite, before anything is published;
 #   publish   builds and pushes the source gem and creates the vX.Y.Z tag
 #             (rubygems/release-gem);
-#   platform  builds the x86_64-linux gem with the extension compiled and
-#             pushes it.
-# The platform gem is built into dist/, not pkg/: release-gem awaits every
+#   platform  builds the precompiled extension gems (the magnus native
+#             extension compiled on each target) for x86_64-linux,
+#             aarch64-linux, x86_64-darwin and arm64-darwin, installs and
+#             tests each built gem against the engine testsuite, then pushes
+#             it.
+# The platform gems are built into dist/, not pkg/: release-gem awaits every
 # gem under pkg/.
 name: Release
 
@@ -21,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       platform_only:
-        description: "Build and push only the platform gem (the source gem is already released)"
+        description: "Build and push only the platform gems (the source gem is already released)"
         type: boolean
         default: false
 
@@ -76,10 +79,22 @@ jobs:
       - uses: rubygems/release-gem@v1
 
   platform:
-    name: Publish the platform gem
+    name: Publish the ${{ matrix.platform }} gem
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     environment: rubygems
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86_64-linux
+            os: ubuntu-latest
+          - platform: aarch64-linux
+            os: ubuntu-24.04-arm
+          - platform: x86_64-darwin
+            os: macos-15-intel
+          - platform: arm64-darwin
+            os: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,6 +105,7 @@ jobs:
           repository: selagraph/selagraph-rs
           ref: selagraph-v0.0.20
           path: .selagraph-rs
+          submodules: recursive
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Set up the enprot native stack
@@ -99,12 +115,29 @@ jobs:
           ruby-version: "3.4"
           bundler-cache: true
       - name: Compile the native extension
-        run: bundle exec rake compile
-      - name: Configure trusted publishing credentials
-        uses: rubygems/configure-rubygems-credentials@v2.2.0
+        run: |
+          if [ "$(uname -s)" = "Darwin" ]; then
+            # The macOS platform gems serve macOS 11 and later, the same floor
+            # as the selagraph-py wheels.
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+          fi
+          bundle exec rake compile
       - name: Build the platform gem with the prebuilt extension
+        env:
+          SELAGRAPH_GEM_PLATFORM: ${{ matrix.platform }}
         run: |
           mkdir -p dist
-          SELAGRAPH_GEM_PLATFORM=x86_64-linux gem build selagraph.gemspec --output dist/selagraph-x86_64-linux.gem
+          gem build selagraph.gemspec --output "dist/selagraph-${SELAGRAPH_GEM_PLATFORM}.gem"
+      - name: Test the built platform gem
+        env:
+          SELAGRAPH_SUITE: ${{ github.workspace }}/.selagraph-rs/testsuite
+        run: |
+          default_path="$(gem env path)"
+          gem install --local --no-document --install-dir "$RUNNER_TEMP/gemtest" \
+            "dist/selagraph-${{ matrix.platform }}.gem"
+          GEM_HOME="$RUNNER_TEMP/gemtest" GEM_PATH="$RUNNER_TEMP/gemtest:$default_path" \
+            ruby test/test_selagraph.rb
+      - name: Configure trusted publishing credentials
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
       - name: Push the platform gem
-        run: gem push dist/selagraph-x86_64-linux.gem
+        run: gem push "dist/selagraph-${{ matrix.platform }}.gem"
