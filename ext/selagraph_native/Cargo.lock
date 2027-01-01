@@ -2077,9 +2077,9 @@ dependencies = [
 
 [[package]]
 name = "selagraph"
-version = "0.0.19"
+version = "0.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "361d74a661a201e1ceffa259bb94a8a1664648fd2a9556b2a2364e74523726ff"
+checksum = "82d1fdfe4aacad1d61c744c6178a3702194b81b4c318dd0c2d41b03841cd94f9"
 dependencies = [
  "aes-gcm",
  "aes-gcm-siv",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "selagraph_native"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "magnus",
  "selagraph",

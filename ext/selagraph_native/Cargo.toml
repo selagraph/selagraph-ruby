@@ -1,6 +1,6 @@
 [package]
 name = "selagraph_native"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2021"
 rust-version = "1.86"
 publish = false
