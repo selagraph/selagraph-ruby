@@ -1,6 +1,6 @@
 Gem::Specification.new do |spec|
   spec.name = "selagraph"
-  spec.version = "0.0.9"
+  spec.version = "0.0.10"
   spec.summary = "The Ruby runtime for Selagraph — the one engine, bound through magnus"
   spec.authors = ["Ribose Inc."]
   spec.email = ["open.source@ribose.com"]
