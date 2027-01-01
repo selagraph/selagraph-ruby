@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = "0.9.5"
-selagraph = "0.0.20"
+selagraph = "0.0.21"
 serde_json = "1"
 
 [workspace]
