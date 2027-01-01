@@ -10,11 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check out the engine at selagraph-v0.0.19
+      - name: Check out the engine at selagraph-v0.0.20
         uses: actions/checkout@v4
         with:
           repository: selagraph/selagraph-rs
-          ref: selagraph-v0.0.19
+          ref: selagraph-v0.0.20
           path: .selagraph-rs
           submodules: recursive
           persist-credentials: false
