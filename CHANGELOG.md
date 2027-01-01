@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.10 - 2027-01-01
+
+- Pin the engine to selagraph 0.0.21 (`ext/selagraph_native/Cargo.toml`,
+  `ext/selagraph_native/Cargo.lock`): engine 0.0.21 keeps the 0.0.20 API
+  surface and ships the 527-case conformance suite. Update the engine
+  checkouts of `.github/workflows/ci.yml` and `.github/workflows/release.yml`
+  and the cache keys of `.github/actions/setup-enprot-stack/action.yml` to
+  `selagraph-v0.0.21`.
+- Run the 527-case conformance suite (`selagraph/testsuite` at
+  `selagraph-v0.0.21`): 527 passed, 0 failed.
+- Rebuild and test the platform gem extension (`arm64-darwin`) against engine
+  0.0.21.
+- Document engine 0.0.21 and the 527-case conformance suite in `README.md`.
+
 ## 0.0.9 - 2027-01-01
 
 - Pin the engine to selagraph 0.0.20 (`ext/selagraph_native/Cargo.toml`).

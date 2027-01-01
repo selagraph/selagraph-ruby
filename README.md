@@ -5,7 +5,7 @@ The Ruby runtime for Selagraph.
 Rust-first: the engine is written once in
 [selagraph/selagraph-rs](https://github.com/selagraph/selagraph-rs) and this
 gem binds to it through a **magnus** native extension over the `selagraph`
-crate. No rule of the language is implemented here.
+crate (engine 0.0.21). No rule of the language is implemented here.
 
 ## Installation
 
@@ -46,7 +46,7 @@ source during the build; a system `librnp` package is not required.
 ```ruby
 require "selagraph"
 
-Selagraph.version                       # the engine version
+Selagraph.version                       # => "0.0.21", the engine version
 Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...]}
 ```
 
@@ -223,4 +223,6 @@ source during the build. CI builds the pinned minimal Botan through
 [selagraph-rs README](https://github.com/selagraph/selagraph-rs#native-prerequisites-enprot)
 for the setup. The specification is the Core and Extension series at
 [selagraph.org/docs](https://www.selagraph.org/docs/); the conformance suite is
-[selagraph/testsuite](https://github.com/selagraph/testsuite).
+[selagraph/testsuite](https://github.com/selagraph/testsuite). The extension
+pins the engine to `selagraph` 0.0.21 (`selagraph-v0.0.21`) and passes the
+527-case conformance suite shipped at that engine tag.
