@@ -23,7 +23,7 @@ jobs:
         uses: ./.github/actions/setup-enprot-stack
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: "4.1"
           bundler-cache: true
       - name: Compile the native extension
         run: bundle exec rake compile
