@@ -13,6 +13,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = "0.9.5"
+# rb-sys has no Rust stable-API implementation for Ruby 4.1 yet; the compiled
+# fallback keeps the extension building on 4.1 (and is unused where a Rust
+# implementation exists).
+rb-sys = { version = "0.9", default-features = false, features = ["stable-api-compiled-fallback"] }
 selagraph = "0.0.22"
 serde_json = "1"
 
