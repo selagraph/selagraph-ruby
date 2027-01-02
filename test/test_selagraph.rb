@@ -40,6 +40,11 @@ class SelagraphRuntimeTest < Minitest::Test
     assert_equal declared, Selagraph.version
   end
 
+  def test_the_runtime_declares_the_abi_version
+    assert_equal 1, Selagraph::ABI_VERSION
+    assert_equal Selagraph::ABI_VERSION, Selagraph.abi_version
+  end
+
   def test_a_valid_document_reads
     result = Selagraph.parse("~~ Scope\ntype: iso-standard.section.scope\n")
     assert result["ok"]
@@ -409,8 +414,8 @@ class SelagraphRuntimeTest < Minitest::Test
       {
         "ok" => true,
         "matrix" => [
-          {"type" => "m.sample", "model" => "m", "projection" => "card", "target" => "html"},
-          {"type" => "m.sample", "model" => "m", "projection" => "data", "target" => "json"},
+          {"type" => "m.sample", "model" => "m", "projection" => "card", "target" => "html", "served" => true},
+          {"type" => "m.sample", "model" => "m", "projection" => "data", "target" => "json", "served" => true},
         ],
       },
       matrix

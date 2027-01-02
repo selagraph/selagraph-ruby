@@ -2077,15 +2077,16 @@ dependencies = [
 
 [[package]]
 name = "selagraph"
-version = "0.0.21"
+version = "0.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dc175ea0b23805ed4481dacd7d635baa6c2f7f713717d01052879333bb220ec"
+checksum = "9f359ca0f4b5a92aa824a4491578a0268e545aafa10ea8f2d091ddc8e22f2cb9"
 dependencies = [
  "aes-gcm",
  "aes-gcm-siv",
  "aes-siv",
  "argon2",
  "base64 0.22.1",
+ "crc32fast",
  "ed25519-dalek",
  "enprot",
  "flate2",
@@ -2104,11 +2105,12 @@ dependencies = [
  "sha2 0.10.9",
  "sha3",
  "toml",
+ "ureq",
 ]
 
 [[package]]
 name = "selagraph_native"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "magnus",
  "selagraph",

@@ -5,7 +5,7 @@ The Ruby runtime for Selagraph.
 Rust-first: the engine is written once in
 [selagraph/selagraph-rs](https://github.com/selagraph/selagraph-rs) and this
 gem binds to it through a **magnus** native extension over the `selagraph`
-crate (engine 0.0.21). No rule of the language is implemented here.
+crate (engine 0.0.22). No rule of the language is implemented here.
 
 ## Installation
 
@@ -46,13 +46,16 @@ source during the build; a system `librnp` package is not required.
 ```ruby
 require "selagraph"
 
-Selagraph.version                       # => "0.0.21", the engine version
+Selagraph.version                       # => "0.0.22", the engine version
 Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...]}
 ```
 
 ## API
 
 - `Selagraph.version` — the version of the engine (`selagraph` crate).
+- `Selagraph.abi_version` — the C ABI major the linked engine implements
+  (`1` for Edition 1.0); `Selagraph::ABI_VERSION` declares the major this
+  runtime binds.
 - `Selagraph.parse(source)` — parse a document: `{"ok" => true}` or
   `{"ok" => false, "diagnostics" => [...]}`. A diagnostic is a Hash with
   `code`, `path`, `message`, and `slot`, `value`, `constraint`/`suggestion`
@@ -81,7 +84,7 @@ Selagraph.parse("~~ Scope\ntype: x.y\n") # {"ok" => false, "diagnostics" => [...
 - `Selagraph.matrix(source)` — generate the projection matrix from the
   projection declarations of the document's loaded models (R4):
   `{"ok" => true, "matrix" => [{"type", "model", "projection", "target",
-  "description"?}]}` or diagnostics.
+  "served", "description"?, "diagnostic"?, "reason"?}]}` or diagnostics.
 - `Selagraph.round_trip(source)` — round-trip a document through its
   canonical form: `{"ok" => true, "lossless" => true|false, "differences" =>
   [...]}` or diagnostics.
@@ -224,5 +227,13 @@ source during the build. CI builds the pinned minimal Botan through
 for the setup. The specification is the Core and Extension series at
 [selagraph.org/docs](https://www.selagraph.org/docs/); the conformance suite is
 [selagraph/testsuite](https://github.com/selagraph/testsuite). The extension
-pins the engine to `selagraph` 0.0.21 (`selagraph-v0.0.21`) and passes the
-527-case conformance suite shipped at that engine tag.
+pins the engine to `selagraph` 0.0.22 (`selagraph-v0.0.22`) and passes the
+686-case conformance suite shipped at that engine tag.
+
+## Versioning
+
+The gem version has the form `<engine major>.<engine minor>.<Ruby runtime
+patch>`: the first two components equal the major and minor of the engine it
+binds, and the third is the Ruby runtime's own patch. Ruby `0.0.11` therefore
+pins engine 0.0.22 (`selagraph-v0.0.22`) as runtime patch 11 on the 0.0 engine
+line.

@@ -32,7 +32,7 @@ SELAGRAPH_SUITE=../selagraph-rs/testsuite ruby -Ilib test/test_selagraph.rb
 ```
 
 `SELAGRAPH_SUITE` must point at the `testsuite/` submodule of the pinned
-engine tag (`selagraph-v0.0.21`); when it is unset the conformance test is
+engine tag (`selagraph-v0.0.22`); when it is unset the conformance test is
 skipped. The engine version is pinned in `ext/selagraph_native/Cargo.toml`
 (the `selagraph` crate dependency), in the engine checkouts of
 `.github/workflows/ci.yml` and `.github/workflows/release.yml`, and in the

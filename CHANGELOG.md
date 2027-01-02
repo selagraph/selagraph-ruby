@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.11 - 2027-01-02
+
+- Pin the engine to selagraph 0.0.22 (`ext/selagraph_native/Cargo.toml`,
+  `ext/selagraph_native/Cargo.lock`), cut from the 686-case conformance suite.
+  Update the engine checkouts of `.github/workflows/ci.yml` and
+  `.github/workflows/release.yml` and the cache keys of
+  `.github/actions/setup-enprot-stack/action.yml` to `selagraph-v0.0.22`.
+- Run the 686-case conformance suite (`selagraph/testsuite` at
+  `selagraph-v0.0.22`): 686 passed, 0 failed.
+- Follow the engine version scheme: Ruby `0.0.11` is engine major 0, engine
+  minor 0, Ruby runtime patch 11 (`enginemajor.engineminor.runtimepatch`).
+- Follow engine 0.0.22's additive projection matrix fields (`served`,
+  `description`, `diagnostic` and `reason`).
+- Declare the C ABI version contract: `Selagraph::ABI_VERSION` (1 for
+  Edition 1.0) and `Selagraph.abi_version`.
+- Document engine 0.0.22 and the 686-case conformance suite in `README.md`.
+
 ## 0.0.10 - 2027-01-01
 
 - Pin the engine to selagraph 0.0.21 (`ext/selagraph_native/Cargo.toml`,
