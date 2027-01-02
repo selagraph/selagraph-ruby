@@ -147,6 +147,11 @@ fn version() -> &'static str {
     selagraph::VERSION
 }
 
+/// The C ABI major the linked engine crate implements.
+fn abi_version() -> u32 {
+    selagraph::ABI_VERSION
+}
+
 /// Parse a Selagraph document: `{"ok" => true}` or the diagnostics of R3.
 fn parse(ruby: &Ruby, source: String) -> Result<Value, Error> {
     match parse_document(&source) {
@@ -317,9 +322,16 @@ fn matrix(ruby: &Ruby, source: String) -> Result<Value, Error> {
                 "model": row.model,
                 "projection": row.projection,
                 "target": row.target,
+                "served": row.served,
             });
             if let Some(description) = row.description {
                 entry["description"] = serde_json::Value::String(description);
+            }
+            if let Some(diagnostic) = row.diagnostic {
+                entry["diagnostic"] = serde_json::Value::String(diagnostic.to_string());
+            }
+            if let Some(reason) = row.reason {
+                entry["reason"] = serde_json::Value::String(reason.to_string());
             }
             entry
         })
@@ -1806,6 +1818,7 @@ fn evaluator_check(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Selagraph")?;
     module.define_singleton_method("version", function!(version, 0))?;
+    module.define_singleton_method("abi_version", function!(abi_version, 0))?;
     module.define_singleton_method("parse", function!(parse, 1))?;
     module.define_singleton_method("parse_json", function!(parse_json, 1))?;
     module.define_singleton_method("check", function!(check, 1))?;
